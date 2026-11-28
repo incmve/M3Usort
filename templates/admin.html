@@ -22,6 +22,16 @@
   <form method="post" action="/admin/account/check" class="actions"><span class="help">Warns on the dashboard {{ warn_days }} days before the end date.</span><button class="btn secondary" type="submit">Check now</button></form>
 </div>
 
+<h2>Access</h2>
+<div class="card">
+  <table>
+    <tr><td>Guests without login from</td><td>{{ access.0 }}</td></tr>
+    <tr><td>Trusted reverse proxies</td><td>{{ access.1 }}</td></tr>
+    <tr><td>Your address</td><td>{{ access.2 }} — {% if access.3 %}guest network{% else %}<strong>outside the guest networks</strong> (login needed for every page){% endif %}</td></tr>
+  </table>
+  <p class="help" style="margin-bottom:0">Set with M3USORT_GUEST_NETWORKS and M3USORT_TRUSTED_PROXIES in .env (restart to apply). Admin pages always need the password.</p>
+</div>
+
 <h2>Settings</h2>
 {% for (step, title, rows) in sections %}
 <div class="card">

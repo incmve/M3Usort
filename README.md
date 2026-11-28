@@ -36,6 +36,11 @@ admin password. 5 wrong passwords from one IP lock that IP out for 30 minutes.
 Lockouts are stored in the database (they survive a restart); clear one with
 `docker exec m3usort-rs m3usort reset-ip 192.168.1.20`.
 
+**Guest networks:** guests only need no login from your own networks (LAN, Tailscale
+by default; set `M3USORT_GUEST_NETWORKS` to change). From anywhere else every page
+asks for the admin password. Behind a reverse proxy, put its IP in
+`M3USORT_TRUSTED_PROXIES` so the real client address is used.
+
 **Backups:** daily to `/data/backups` (inside the data volume, newest 7 kept), optionally
 also to an SMB share; restore under Admin → Backups or on a fresh install from the
 wizard's first page. **Logs:** Admin → Logs (files in `/data/logs`, 14 days).

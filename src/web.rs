@@ -207,7 +207,12 @@ pub fn app_router(state: AppState) -> Router {
         )
         .route("/login", get(login_page).post(login))
         .nest("/admin", admin)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::access::guest_gate,
+        ))
         .layer(middleware::from_fn_with_state(state.clone(), require_setup))
+        .layer(middleware::from_fn(crate::access::real_ip))
         .with_state(state)
 }
 
@@ -1375,21 +1380,35 @@ async fn api_version(State(st): State<AppState>) -> Json<VersionInfo> {
 struct LoginTpl {
     page: Page,
     error: String,
+    /// Came from outside the guest networks: log in to use any page.
+    outside: bool,
 }
 
-async fn login_page(State(st): State<AppState>, headers: HeaderMap) -> Response {
+#[derive(Deserialize)]
+struct LoginQuery {
+    outside: Option<String>,
+}
+
+async fn login_page(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<LoginQuery>,
+) -> Response {
     if st.is_admin(&headers).await {
         return Redirect::to("/admin").into_response();
     }
     render(LoginTpl {
         page: Page::nav("Admin login", false),
         error: String::new(),
+        outside: q.outside.is_some(),
     })
 }
 
 #[derive(Deserialize)]
 struct LoginForm {
     password: String,
+    #[serde(default)]
+    outside: Option<String>,
 }
 
 /// Checks the admin password with the per-IP limiter. `Err` carries the message to show.
@@ -1427,16 +1446,18 @@ async fn login(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Form(form): Form<LoginForm>,
 ) -> Response {
+    let outside = form.outside.is_some();
     match check_admin_password(&st, addr, form.password).await {
         Err(error) => render(LoginTpl {
             page: Page::nav("Admin login", false),
             error,
+            outside,
         }),
         Ok(()) => {
             tracing::info!("admin logged in from {}", addr.ip());
             let generation = s::session_generation(&st.db).await.unwrap_or(0);
             with_admin_cookie(
-                Redirect::to("/admin").into_response(),
+                Redirect::to(if outside { "/" } else { "/admin" }).into_response(),
                 &st.signer.issue(generation),
             )
         }
@@ -1481,10 +1502,13 @@ struct AdminTpl {
     account: Option<crate::account::View>,
     warn_days: i64,
     tab: &'static str,
+    /// (guest networks, trusted proxies, your address, guest network?)
+    access: (String, String, String, bool),
 }
 
 async fn admin_render(
     st: &AppState,
+    client: std::net::IpAddr,
     message: String,
     error: String,
     credentials: Vec<(String, String)>,
@@ -1660,6 +1684,10 @@ async fn admin_render(
         account: crate::account::view(&st.db).await,
         warn_days: crate::account::WARN_DAYS,
         tab: "settings",
+        access: {
+            let (g, p, ok) = crate::access::describe(client);
+            (g, p, client.to_string(), ok)
+        },
     })
 }
 
@@ -1682,13 +1710,17 @@ struct AdminQuery {
     err: Option<String>,
 }
 
-async fn admin_page(State(st): State<AppState>, Query(q): Query<AdminQuery>) -> Response {
+async fn admin_page(
+    State(st): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Query(q): Query<AdminQuery>,
+) -> Response {
     let msg = if q.welcome.is_some() {
         "Setup finished. You are logged in as admin.".into()
     } else {
         q.msg.unwrap_or_default()
     };
-    admin_render(&st, msg, q.err.unwrap_or_default(), Vec::new()).await
+    admin_render(&st, addr.ip(), msg, q.err.unwrap_or_default(), Vec::new()).await
 }
 
 #[derive(Deserialize)]
@@ -1704,11 +1736,12 @@ async fn change_admin_password(
     Form(f): Form<PasswordChange>,
 ) -> Response {
     if let Err(e) = check_admin_password(&st, addr, f.current).await {
-        return admin_render(&st, String::new(), e, Vec::new()).await;
+        return admin_render(&st, addr.ip(), String::new(), e, Vec::new()).await;
     }
     if f.new.is_empty() || f.new != f.new2 {
         return admin_render(
             &st,
+            addr.ip(),
             String::new(),
             "New passwords are empty or don't match.".into(),
             Vec::new(),
@@ -1727,6 +1760,7 @@ async fn change_admin_password(
     if let Err(e) = saved {
         return admin_render(
             &st,
+            addr.ip(),
             String::new(),
             format!("Saving failed: {e}"),
             Vec::new(),
@@ -1738,6 +1772,7 @@ async fn change_admin_password(
     let generation = s::session_generation(&st.db).await.unwrap_or(0);
     let resp = admin_render(
         &st,
+        addr.ip(),
         "Admin password changed. Other admin sessions were logged out.".into(),
         String::new(),
         Vec::new(),
@@ -1752,11 +1787,12 @@ async fn change_playlist_password(
     Form(f): Form<PasswordChange>,
 ) -> Response {
     if let Err(e) = check_admin_password(&st, addr, f.current).await {
-        return admin_render(&st, String::new(), e, Vec::new()).await;
+        return admin_render(&st, addr.ip(), String::new(), e, Vec::new()).await;
     }
     if f.new.is_empty() || f.new != f.new2 {
         return admin_render(
             &st,
+            addr.ip(),
             String::new(),
             "New passwords are empty or don't match.".into(),
             Vec::new(),
@@ -1768,6 +1804,7 @@ async fn change_playlist_password(
         Ok(()) => {
             admin_render(
                 &st,
+                addr.ip(),
                 "Playlist password changed. Update it in your IPTV players.".into(),
                 String::new(),
                 Vec::new(),
@@ -1777,6 +1814,7 @@ async fn change_playlist_password(
         Err(e) => {
             admin_render(
                 &st,
+                addr.ip(),
                 String::new(),
                 format!("Saving failed: {e}"),
                 Vec::new(),
@@ -1798,7 +1836,7 @@ async fn show_credentials(
     Form(f): Form<Reauth>,
 ) -> Response {
     if let Err(e) = check_admin_password(&st, addr, f.password).await {
-        return admin_render(&st, String::new(), e, Vec::new()).await;
+        return admin_render(&st, addr.ip(), String::new(), e, Vec::new()).await;
     }
     let mut creds = Vec::new();
     for (name, label) in s::ALL_SECRETS {
@@ -1812,6 +1850,7 @@ async fn show_credentials(
     tracing::info!("stored credentials were shown to admin at {}", addr.ip());
     let mut resp = admin_render(
         &st,
+        addr.ip(),
         "Credentials are shown below. Reload the page to hide them.".into(),
         String::new(),
         creds,

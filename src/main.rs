@@ -1,3 +1,4 @@
+mod access;
 mod account;
 mod auth;
 mod backup;
@@ -125,6 +126,7 @@ async fn serve() -> anyhow::Result<()> {
         }
     }
     backup::init(&cfg.data_dir, cfg.key.as_deref().unwrap_or_default());
+    access::init();
     warn_if_not_a_volume(&cfg.data_dir);
     let db_exists = cfg.db_path().exists();
     info!("{}", version::version_line());

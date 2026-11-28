@@ -22,7 +22,7 @@ is good enough.
 2. **Single admin, guests by default.** No login for guests; guests keep the rights
    they have today (browse, search, add/remove wanted, trigger downloads).
    Admin pages need the admin password.
-3. **Trusted networks (planned):** guest access only from `M3USORT_GUEST_NETWORKS`
+3. **Trusted networks:** guest access only from `M3USORT_GUEST_NETWORKS`
    (default: LAN ranges + Tailscale). Outside those, a login is required. This never
    skips the admin password. Behind a reverse proxy, only `M3USORT_TRUSTED_PROXIES`
    may set the client IP via `X-Forwarded-For`.
@@ -136,8 +136,13 @@ is good enough.
       Backups: see 7 above; settings step 7 (also in the wizard); tested against
       Samba 4.19 (login, folder creation, write, retention).
       Subscription: get_user_info every 6 h; dashboard card and warning from 30 days.
-- [ ] **8. Trusted networks + Python import:**
-      - [ ] Guest access limited to configured networks.
+- [x] **8. Trusted networks + Python import:**
+      - [x] Guest access limited to configured networks (`access.rs`): outermost
+        layer resolves the real client (X-Forwarded-For only from trusted proxies)
+        and replaces ConnectInfo, so the login lockout, playlist and wizard see the
+        client; the guest gate sends others to /login?outside=1. Open: /m3u,
+        /setup, /login, /healthcheck, favicon, /api/version. Admin → Access shows
+        the networks and your address.
       - [x] One-time import from the Python app's `config.py` (Admin → Backups):
         `desired_group_titles`, `target_channel_names`, `wanted_movies`,
         `wanted_series`, nothing else (not `new_group_title`, no passwords). Read as
