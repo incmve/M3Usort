@@ -23,7 +23,7 @@ use crate::settings as s;
 use crate::web::{AppState, Page};
 
 pub const SETUP_COOKIE: &str = "m3usort_setup";
-pub const LAST_STEP: u8 = 7;
+pub const LAST_STEP: u8 = 8;
 /// Provider is the last required step; after it, Finish is allowed.
 const REQUIRED_STEPS: u8 = 2;
 
@@ -69,6 +69,9 @@ pub struct Draft {
     smb_username: String,
     smb_password: String,
     smb_result: String,
+    gluetun_url: String,
+    gluetun_api_key: String,
+    gluetun_result: String,
     /// Highest step completed, so you can't skip the required ones.
     done: u8,
 }
@@ -112,6 +115,9 @@ impl Default for Draft {
             smb_username: String::new(),
             smb_password: String::new(),
             smb_result: String::new(),
+            gluetun_url: String::new(),
+            gluetun_api_key: String::new(),
+            gluetun_result: String::new(),
             done: 0,
         }
     }
@@ -194,6 +200,9 @@ impl Draft {
             smb_username: txt(s::SMB_USERNAME, ""),
             smb_password: secret(s::SECRET_SMB_PASSWORD).await,
             smb_result: String::new(),
+            gluetun_url: txt(s::GLUETUN_URL, ""),
+            gluetun_api_key: secret(s::SECRET_GLUETUN_API_KEY).await,
+            gluetun_result: String::new(),
             done: LAST_STEP,
         })
     }
@@ -307,10 +316,15 @@ pub fn step_info(step: u8) -> StepInfo {
             title: "Schedules (optional)",
             intro: "How often playlists and VOD are refreshed. The defaults are fine; you can change them later.",
         },
-        _ => StepInfo {
+        7 => StepInfo {
             title: "Backups (optional)",
             intro: "A daily copy of the database (settings, encrypted credentials, library, wanted list) in /data/backups. \
                     Optionally also copied to an SMB share (NAS). Restoring needs the same M3USORT_KEY.",
+        },
+        _ => StepInfo {
+            title: "Gluetun (optional)",
+            intro: "Shows the VPN's public IP, city and country on the dashboard (admins only). Leave the URL empty to hide the card. \
+                    M3Usort only reads GET /v1/publicip/ip; it never changes anything in Gluetun.",
         },
     }
 }
@@ -509,7 +523,7 @@ fn fields(step: u8, d: &Draft, in_wizard: bool) -> Vec<Field> {
                 &d.cast_enrich_time,
             ),
         ],
-        _ => vec![
+        7 => vec![
             Field::checkbox(
                 "backup_enabled",
                 "Daily backup",
@@ -547,6 +561,29 @@ fn fields(step: u8, d: &Draft, in_wizard: bool) -> Vec<Field> {
                 )
             } else {
                 Field::password("smb_password", "SMB password", "", &d.smb_password)
+            },
+        ],
+        _ => vec![
+            Field::text(
+                "gluetun_url",
+                "Gluetun control server URL",
+                "e.g. http://192.168.0.58:8001 (Gluetun's control server, default port 8000). Empty: no VPN card.",
+                &d.gluetun_url,
+            ),
+            if !in_wizard && !d.gluetun_api_key.is_empty() {
+                Field::password(
+                    "gluetun_api_key",
+                    "API key (optional)",
+                    "Set. Leave empty to keep it. Empty the URL to remove it.",
+                    "",
+                )
+            } else {
+                Field::password(
+                    "gluetun_api_key",
+                    "API key (optional)",
+                    "Only needed if Gluetun protects that route (newer versions do by default). Sent as X-API-Key.",
+                    &d.gluetun_api_key,
+                )
             },
         ],
     }
@@ -702,6 +739,21 @@ pub async fn apply_step(
             .await?;
             Ok(())
         }
+        8 => {
+            d.gluetun_url = f("gluetun_url").trim_end_matches('/').to_string();
+            let new = f("gluetun_api_key");
+            if !(keep_secrets && new.is_empty()) {
+                d.gluetun_api_key = new;
+            }
+            if d.gluetun_url.is_empty() {
+                d.gluetun_api_key.clear();
+                d.gluetun_result = "Not used".into();
+                return Ok(());
+            }
+            d.gluetun_result =
+                crate::gluetun::test(&st.http, &d.gluetun_url, &d.gluetun_api_key).await?;
+            Ok(())
+        }
         _ => Err("Unknown step".into()),
     }
 }
@@ -793,6 +845,7 @@ pub async fn save_draft(
         (s::SMB_SHARE, d.smb_share.clone()),
         (s::SMB_PATH, d.smb_path.clone()),
         (s::SMB_USERNAME, d.smb_username.clone()),
+        (s::GLUETUN_URL, d.gluetun_url.clone()),
     ];
     for (name, value) in &plain {
         s::set(&mut **tx, name, value).await?;
@@ -839,6 +892,17 @@ pub async fn save_draft(
         s::set_secret(&mut **tx, &st.key, s::SECRET_SMB_PASSWORD, &d.smb_password).await?;
     } else {
         s::delete_secret(&mut **tx, s::SECRET_SMB_PASSWORD).await?;
+    }
+    if !d.gluetun_url.is_empty() && !d.gluetun_api_key.is_empty() {
+        s::set_secret(
+            &mut **tx,
+            &st.key,
+            s::SECRET_GLUETUN_API_KEY,
+            &d.gluetun_api_key,
+        )
+        .await?;
+    } else {
+        s::delete_secret(&mut **tx, s::SECRET_GLUETUN_API_KEY).await?;
     }
     Ok(())
 }
@@ -907,7 +971,7 @@ fn step_page(step: u8, d: &Draft, error: String) -> Response {
             "/setup".into()
         },
         submit_label: match step {
-            2 | 4 | 5 => "Test & next →",
+            2 | 4 | 5 | 8 => "Test & next →",
             _ => "Next →",
         },
         finish_link: step > REQUIRED_STEPS && d.done >= REQUIRED_STEPS,
@@ -928,7 +992,7 @@ fn section_page(step: u8, d: &Draft, error: String, success: String) -> Response
         action: format!("/admin/settings/{step}"),
         back: "/admin".into(),
         submit_label: match step {
-            2 | 4 | 5 => "Test & save",
+            2 | 4 | 5 | 8 => "Test & save",
             _ => "Save",
         },
         finish_link: false,
@@ -1227,6 +1291,14 @@ fn summary_rows(d: &Draft) -> Vec<(String, String)> {
                 "Off".into()
             },
         ),
+        (
+            "Gluetun".into(),
+            if d.gluetun_url.is_empty() {
+                "Not used".into()
+            } else {
+                format!("{} — {}", d.gluetun_url, d.gluetun_result)
+            },
+        ),
     ]
 }
 
@@ -1356,11 +1428,15 @@ pub async fn admin_section_save(
             if step == 2 {
                 spawn_account_check(&st);
             }
+            if step == 8 {
+                crate::gluetun::clear(&st).await;
+            }
             let result = match step {
                 2 => d.provider_result.clone(),
                 4 => d.jellyfin_result.clone(),
                 5 => d.tmdb_result.clone(),
                 7 => d.smb_result.clone(),
+                8 => d.gluetun_result.clone(),
                 _ => String::new(),
             };
             let msg = if result.is_empty() {

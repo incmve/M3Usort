@@ -150,9 +150,12 @@ is good enough.
         playlist now). Groups/custom channels replace the current ones only when
         the file's list isn't empty; wanted terms are added.
 
+      - [x] Gluetun VPN card (`gluetun.rs`, Admin → Settings → Gluetun, wizard step
+        8): reads only GET /v1/publicip/ip (IP, city, country), optional API key
+        sent as X-API-Key. Card on the dashboard for admins only, loaded after the
+        page (3 s timeout, 1 minute cache); red with "Unreachable", "VPN down" or
+        "Refused". Empty URL: no card, key removed.
+
 ### Nice to have
 
-- Gluetun card (VPN status, public IP). Gluetun and the IPTV proxy run on their
-  own LXC; M3Usort runs on the Jellyfin LXC. Needs Gluetun's control server
-  (port 8001) reachable from the M3Usort LXC, preferably with an API key.
 - Live TV player in the browser.

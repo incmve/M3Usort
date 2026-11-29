@@ -44,6 +44,8 @@ pub struct AppState {
     pub enrich_tmdb_running: Arc<AtomicBool>,
     /// Cached Jellyfin library snapshot (5 minutes).
     pub jellyfin: Arc<tokio::sync::Mutex<Option<Arc<crate::jellyfin::Snapshot>>>>,
+    /// Last Gluetun answer (1 minute).
+    pub gluetun: crate::gluetun::Cache,
     setup_done: Arc<AtomicBool>,
 }
 
@@ -70,6 +72,7 @@ impl AppState {
             enrich_provider_running: Arc::new(AtomicBool::new(false)),
             enrich_tmdb_running: Arc::new(AtomicBool::new(false)),
             jellyfin: Arc::new(tokio::sync::Mutex::new(None)),
+            gluetun: Arc::new(tokio::sync::Mutex::new(None)),
             setup_done: Arc::new(AtomicBool::new(setup_done)),
         })
     }
@@ -149,6 +152,7 @@ pub fn app_router(state: AppState) -> Router {
         .route("/playlist/custom/add-group", post(custom_add_group))
         .route("/playlist/custom/add", post(custom_add_one))
         .route("/logout", post(logout))
+        .route("/api/gluetun", get(gluetun_status))
         .route("/account/check", post(account_check))
         .route("/import/preview", post(import_preview))
         .route("/import/apply", post(import_apply))
@@ -247,6 +251,8 @@ struct HomeTpl {
     running: bool,
     message: String,
     account: Option<crate::account::View>,
+    /// Gluetun URL set and admin: the VPN card loads after the page.
+    gluetun: bool,
 }
 
 #[derive(Deserialize)]
@@ -274,6 +280,7 @@ async fn home(
                 .into_response();
         }
     };
+    let is_admin = st.is_admin(&headers).await;
     let running = st.catalog_running.load(Ordering::SeqCst);
     let message = if q.refreshed.is_some() && running {
         "Catalog refresh started. This page shows the result when you reload it.".into()
@@ -281,13 +288,27 @@ async fn home(
         String::new()
     };
     render(HomeTpl {
-        page: Page::nav("M3Usort", st.is_admin(&headers).await),
+        page: Page::nav("M3Usort", is_admin),
         update_banner,
         stats,
         running,
         message,
         account: crate::account::view(&st.db).await,
+        gluetun: is_admin
+            && s::get(&st.db, s::GLUETUN_URL)
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|u| !u.trim().is_empty()),
     })
+}
+
+/// The dashboard's VPN card (admin only; the URL and IP are not for guests).
+async fn gluetun_status(State(st): State<AppState>) -> Response {
+    match crate::gluetun::status(&st).await {
+        Some(v) => axum::Json(v).into_response(),
+        None => StatusCode::NO_CONTENT.into_response(),
+    }
 }
 
 /// Start a catalog refresh in the background (guests may do this, as in Python).
@@ -1686,6 +1707,27 @@ async fn admin_render(
                         )
                     } else {
                         "No".into()
+                    },
+                ),
+            ],
+        ),
+        (
+            8,
+            setup::step_info(8).title,
+            vec![
+                (
+                    "URL".into(),
+                    all.get(s::GLUETUN_URL)
+                        .filter(|u| !u.is_empty())
+                        .cloned()
+                        .unwrap_or_else(|| "Not set (no VPN card)".into()),
+                ),
+                (
+                    "API key".into(),
+                    if has_secret(s::SECRET_GLUETUN_API_KEY).await {
+                        "Set (encrypted)".into()
+                    } else {
+                        "Not set".into()
                     },
                 ),
             ],

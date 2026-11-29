@@ -283,7 +283,7 @@ pub fn as_text(v: &Value) -> String {
     }
 }
 
-fn root_cause(e: &reqwest::Error) -> String {
+pub fn root_cause(e: &reqwest::Error) -> String {
     let mut src: &dyn std::error::Error = e;
     while let Some(next) = src.source() {
         src = next;

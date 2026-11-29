@@ -8,6 +8,7 @@ mod crypto;
 mod db;
 mod enrich;
 mod files;
+mod gluetun;
 mod integrations;
 mod jellyfin;
 mod library;

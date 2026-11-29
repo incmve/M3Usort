@@ -41,6 +41,21 @@ by default; set `M3USORT_GUEST_NETWORKS` to change). From anywhere else every pa
 asks for the admin password. Behind a reverse proxy, put its IP in
 `M3USORT_TRUSTED_PROXIES` so the real client address is used.
 
+**Gluetun (optional):** Admin → Settings → Gluetun with your control server URL
+(e.g. `http://192.168.0.58:8001`) shows a VPN card with public IP, city and country
+on the dashboard; it turns red when Gluetun is unreachable or the VPN is down.
+M3Usort only reads `GET /v1/publicip/ip`. If your Gluetun protects that route
+(newer versions do by default), give M3Usort a read-only key in Gluetun's
+`/gluetun/auth/config.toml` and fill it in as API key:
+
+```toml
+[[roles]]
+name = "m3usort"
+routes = ["GET /v1/publicip/ip"]
+auth = "apikey"
+apikey = "generate with: docker run --rm qmcgaw/gluetun genkey"
+```
+
 **Backups:** daily to `/data/backups` (inside the data volume, newest 7 kept), optionally
 also to an SMB share; restore under Admin → Backups or on a fresh install from the
 wizard's first page. **Logs:** Admin → Logs (files in `/data/logs`, 14 days).

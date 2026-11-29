@@ -21,7 +21,34 @@
     <div class="l">Subscription{% if a.level == 0 %} until{% endif %}{% if !a.connections.is_empty() %} · {{ a.connections }}{% endif %}</div>
   </div>
   {% endif %}
+  {% if gluetun %}
+  <div class="stat s6" id="vpn" title="Gluetun">
+    <div class="n" style="font-size:1.2rem;padding:.35rem 0">…</div>
+    <div class="l">VPN</div>
+  </div>
+  {% endif %}
 </div>
+{% if gluetun %}
+<script>
+(function () {
+  const card = document.getElementById('vpn');
+  const set = (cls, n, l, title) => {
+    card.className = 'stat ' + cls;
+    card.children[0].textContent = n;
+    card.children[1].textContent = l;
+    card.title = title;
+  };
+  fetch('/admin/api/gluetun', {cache: 'no-store'})
+    .then(r => r.status === 204 ? null : r.json())
+    .then(v => {
+      if (!v) { card.remove(); return; }
+      if (v.ok) set('s6', v.ip, 'VPN' + (v.place ? ' · ' + v.place : ''), 'Gluetun at ' + v.url + ' · checked ' + v.checked);
+      else set('s-bad', v.state, v.state === 'Unreachable' ? 'VPN · Gluetun not answering' : 'VPN · hover for details', v.url + ': ' + v.error + ' · checked ' + v.checked);
+    })
+    .catch(() => set('s-bad', 'Unreachable', 'VPN · no answer', 'Could not ask M3Usort for the Gluetun status'));
+})();
+</script>
+{% endif %}
 <div class="card">
   {% if running %}
     <p><strong>Catalog refresh running…</strong> Reload this page in a minute.</p>

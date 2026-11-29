@@ -37,6 +37,7 @@ pub const SMB_HOST: &str = "smb_host";
 pub const SMB_SHARE: &str = "smb_share";
 pub const SMB_PATH: &str = "smb_path";
 pub const SMB_USERNAME: &str = "smb_username";
+pub const GLUETUN_URL: &str = "gluetun_url";
 
 // Secret names (encrypted, see crypto.rs).
 pub const SECRET_PROVIDER_USERNAME: &str = "provider_username";
@@ -46,12 +47,14 @@ pub const LEGACY_SECRET_PROVIDER_URL: &str = "provider_url";
 pub const SECRET_JELLYFIN_API_KEY: &str = "jellyfin_api_key";
 pub const SECRET_TMDB_API_KEY: &str = "tmdb_api_key";
 pub const SECRET_SMB_PASSWORD: &str = "smb_password";
+pub const SECRET_GLUETUN_API_KEY: &str = "gluetun_api_key";
 pub const ALL_SECRETS: &[(&str, &str)] = &[
     (SECRET_PROVIDER_USERNAME, "Provider / proxy username"),
     (SECRET_PROVIDER_PASSWORD, "Provider / proxy password"),
     (SECRET_JELLYFIN_API_KEY, "Jellyfin API key"),
     (SECRET_TMDB_API_KEY, "TMDB API key"),
     (SECRET_SMB_PASSWORD, "SMB password"),
+    (SECRET_GLUETUN_API_KEY, "Gluetun API key"),
 ];
 
 pub async fn get(pool: &SqlitePool, name: &str) -> anyhow::Result<Option<String>> {
