@@ -9,7 +9,7 @@
 <div class="stats">
   <div class="stat s1"><div class="n">{{ movies.len() }}</div><div class="l">Movies in library</div></div>
   <div class="stat s2"><div class="n">{{ series.len() }}</div><div class="l">Series in library</div></div>
-  <div class="stat s3"><div class="n">{{ pending.len() }}</div><div class="l">Wanted, not found yet</div></div>
+  <div class="stat s3"><div class="n">{{ wanted_movies.len() + wanted_series.len() }}</div><div class="l">Wanted, not found yet</div></div>
 </div>
 
 <div class="card">
@@ -67,18 +67,35 @@
   <button class="btn" type="submit">Add to wanted</button>
 </form>
 <p class="help">For titles that aren't in the catalog yet. Each VOD run searches for them (matching method under Settings → Schedules); when found, the .strm files are written and the term moves to "Found". Titles that are already in the catalog: use the <em>Add</em> button on Movies or Series.</p>
-{% if pending.is_empty() %}<p>Nothing wanted.</p>{% else %}
-<div class="card"><table>
-  {% for w in pending %}<tr><td>{{ w.term }} <span class="help">({{ w.kind }})</span></td><td>added {{ w.created }} · checked {{ w.last_check }}{% if !w.note.is_empty() %}<div class="help">{{ w.note }}</div>{% endif %}</td>
-  <td class="act"><form method="post" action="/wanted/{{ w.id }}/delete" style="margin:0"><button class="btn secondary" type="submit">Remove</button></form></td></tr>{% endfor %}
+{% if wanted_movies.is_empty() && wanted_series.is_empty() %}<p>Nothing wanted.</p>{% endif %}
+{% if !wanted_movies.is_empty() %}
+<h3 class="wgrp">Movies <span class="n">({{ wanted_movies.len() }})</span></h3>
+<div class="card wcard"><table class="wl">
+  {% for w in wanted_movies %}{% include "_wanted_row.html" %}{% endfor %}
+</table></div>{% endif %}
+{% if !wanted_series.is_empty() %}
+<h3 class="wgrp">Series <span class="n">({{ wanted_series.len() }})</span></h3>
+<div class="card wcard"><table class="wl">
+  {% for w in wanted_series %}{% include "_wanted_row.html" %}{% endfor %}
 </table></div>{% endif %}
 
 {% if !found.is_empty() %}
-<h2>Found</h2>
-<div class="card"><table>
-  {% for w in found %}<tr><td>{{ w.term }} <span class="help">({{ w.kind }})</span></td><td>{{ w.last_check }}: {{ w.note }}</td>
+<h3 class="wgrp">Found <span class="n">(history)</span></h3>
+<div class="card wcard"><table class="wl">
+  {% for w in found %}<tr><td><span class="kb k-{{ w.kind }}">{% if w.kind == "movie" %}Movie{% else %}Series{% endif %}</span><span class="wt">{{ w.term }}</span></td>
+  <td class="wm">{{ w.last_check }} · <span class="s-hit">found{% if !w.note.is_empty() %}: {{ w.note }}{% endif %}</span></td>
   <td class="act"><form method="post" action="/wanted/{{ w.id }}/delete" style="margin:0"><button class="btn secondary" type="submit">Clear</button></form></td></tr>{% endfor %}
 </table></div>{% endif %}
+<style>
+.kb{display:inline-block;min-width:3.6rem;text-align:center;border-radius:999px;padding:.08rem .55rem;font-size:.75rem;font-weight:600;margin-right:.6rem}
+.k-movie{background:#1f2f3a;color:#7cc4ff}.k-series{background:#2e2340;color:#c7a6ff}
+.wcard{padding:.2rem .8rem}
+table.wl td{vertical-align:middle}table.wl td:first-child{color:var(--text);width:auto}
+.wt{font-weight:500}
+td.wm{color:var(--muted);font-size:.85rem;width:38%;word-break:normal}
+.s-new{color:var(--muted)}.s-miss{color:#e8c987}.s-hit{color:#8fd19e}
+h3.wgrp{font-size:1rem;margin:1.2rem 0 .4rem}h3.wgrp .n{color:var(--muted);font-weight:400}
+</style>
 
 <h2>Movies in library</h2>
 {% if movies.is_empty() %}<p>No movies yet. Use <em>Add</em> on the Movies page, or add a wanted term.</p>{% else %}

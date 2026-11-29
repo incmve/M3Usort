@@ -365,7 +365,8 @@ async fn add_series(
 struct LibraryTpl {
     page: Page,
     message: String,
-    pending: Vec<WantedRow>,
+    wanted_movies: Vec<WantedRow>,
+    wanted_series: Vec<WantedRow>,
     found: Vec<WantedRow>,
     movies: Vec<MovieRow>,
     series: Vec<SeriesRow>,
@@ -392,12 +393,15 @@ type WantedDbRow = (
     Option<String>,
 );
 
+#[derive(Clone)]
 pub struct WantedRow {
     pub id: i64,
     pub kind: String,
     pub term: String,
     pub created: String,
     pub last_check: String,
+    /// A VOD run looked for it at least once.
+    pub checked: bool,
     pub note: String,
 }
 
@@ -445,6 +449,7 @@ async fn library_page(
                 kind,
                 term,
                 created: date(created),
+                checked: check.is_some(),
                 last_check: check.map(catalog::ago).unwrap_or_else(|| "not yet".into()),
                 note: names.unwrap_or_default(),
             };
@@ -521,7 +526,12 @@ async fn library_page(
     render(LibraryTpl {
         page: Page::nav("Library", st.is_admin(&headers).await),
         message: q.msg.unwrap_or_default(),
-        pending,
+        wanted_movies: pending
+            .iter()
+            .filter(|w| w.kind == "movie")
+            .cloned()
+            .collect(),
+        wanted_series: pending.into_iter().filter(|w| w.kind != "movie").collect(),
         found,
         movies,
         series,
@@ -1384,6 +1394,15 @@ struct LoginTpl {
     outside: bool,
 }
 
+/// Outside the guest networks the menu is hidden: every link would lead back here.
+fn login_page_frame(outside: bool) -> Page {
+    if outside {
+        Page::new("Login")
+    } else {
+        Page::nav("Admin login", false)
+    }
+}
+
 #[derive(Deserialize)]
 struct LoginQuery {
     outside: Option<String>,
@@ -1397,10 +1416,11 @@ async fn login_page(
     if st.is_admin(&headers).await {
         return Redirect::to("/admin").into_response();
     }
+    let outside = q.outside.is_some();
     render(LoginTpl {
-        page: Page::nav("Admin login", false),
+        page: login_page_frame(outside),
         error: String::new(),
-        outside: q.outside.is_some(),
+        outside,
     })
 }
 
@@ -1449,7 +1469,7 @@ async fn login(
     let outside = form.outside.is_some();
     match check_admin_password(&st, addr, form.password).await {
         Err(error) => render(LoginTpl {
-            page: Page::nav("Admin login", false),
+            page: login_page_frame(outside),
             error,
             outside,
         }),

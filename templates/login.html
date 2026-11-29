@@ -1,14 +1,109 @@
 {% extends "base.html" %}
 {% block content %}
+{% if outside %}
+<div class="nope">
+  <div id="tv" title="Click me"><svg class="tv" viewBox="0 0 220 230" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A little TV wagging its finger">
+  <g class="body">
+    <line x1="92" y1="38" x2="72" y2="8" stroke="#9aa0aa" stroke-width="4" stroke-linecap="round"/>
+    <line x1="118" y1="38" x2="140" y2="10" stroke="#9aa0aa" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="72" cy="8" r="5" fill="#ff7c9c"/><circle cx="140" cy="10" r="5" fill="#7cc4ff"/>
+    <rect x="30" y="36" width="150" height="118" rx="22" fill="#6a3d8a"/>
+    <rect x="44" y="50" width="122" height="88" rx="14" fill="#14161c"/>
+    <g class="face">
+      <ellipse class="eye" cx="82" cy="86" rx="8" ry="10" fill="#e6e6e6"/>
+      <ellipse class="eye" cx="128" cy="86" rx="8" ry="10" fill="#e6e6e6"/>
+      <circle cx="85" cy="89" r="4" fill="#14161c"/><circle cx="131" cy="89" r="4" fill="#14161c"/>
+      <path d="M70 72 L94 78" stroke="#e6e6e6" stroke-width="4" stroke-linecap="round"/>
+      <path d="M140 72 L116 78" stroke="#e6e6e6" stroke-width="4" stroke-linecap="round"/>
+      <path d="M88 116 Q105 126 124 112" stroke="#8fd19e" stroke-width="5" fill="none" stroke-linecap="round"/>
+    </g>
+    <rect x="70" y="154" width="12" height="40" rx="6" fill="#4b2b63"/>
+    <rect x="128" y="154" width="12" height="40" rx="6" fill="#4b2b63"/>
+    <ellipse cx="72" cy="198" rx="18" ry="8" fill="#2a2e38"/><ellipse cx="138" cy="198" rx="18" ry="8" fill="#2a2e38"/>
+    <path d="M30 112 Q12 130 22 150" stroke="#6a3d8a" stroke-width="10" fill="none" stroke-linecap="round"/>
+  </g>
+  <g class="arm">
+    <path d="M178 112 Q200 104 198 80" stroke="#6a3d8a" stroke-width="10" fill="none" stroke-linecap="round"/>
+    <circle cx="198" cy="80" r="11" fill="#e8c9a0"/>
+    <rect x="193" y="42" width="10" height="36" rx="5" fill="#e8c9a0"/>
+    <path d="M190 84 h16" stroke="#c9a77d" stroke-width="2" stroke-linecap="round"/>
+  </g>
+</svg></div>
+  <div class="bubble"><strong>Ah-ah-ah!</strong>Not from this network. Guests only get in from home.<br><span class="help">Have the admin password? Log in below.</span></div>
+</div>
+{% else %}
 <h1>Admin login</h1>
-{% if outside %}<div class="msg err">You're connecting from outside the networks where guests can use M3Usort without logging in. Log in as admin to continue.</div>
-{% else %}<p>Guests don't need to log in. This is only for settings and other admin pages.</p>{% endif %}
-{% if !error.is_empty() %}<div class="msg err">{{ error }}</div>{% endif %}
-<form method="post" action="/login" class="card">
+<p>Guests don't need to log in. This is only for settings and other admin pages.</p>
+{% endif %}
+<div class="msg err" id="err"{% if error.is_empty() %} hidden{% endif %}>{{ error }}</div>
+<form method="post" action="/login" class="card" id="loginform">
   <label for="password">Admin password</label>
   <input type="password" id="password" name="password" autofocus autocomplete="current-password">
   {% if outside %}<input type="hidden" name="outside" value="1">{% endif %}
   <div class="actions"><span></span><button class="btn" type="submit">Log in</button></div>
 </form>
+{% if outside %}
+<style>
+.nope{display:flex;gap:1.6rem;align-items:center;margin:0 0 1.2rem;flex-wrap:wrap}
+.tv{width:170px;flex:none;cursor:pointer;overflow:visible}
+.tv .arm{transform-origin:198px 112px;animation:wag .5s ease-in-out infinite alternate}
+.tv .body{transform-origin:105px 200px;animation:bob 1s ease-in-out infinite alternate}
+.tv .eye{transform-box:fill-box;transform-origin:center;animation:blink 4s infinite}
+@keyframes wag{from{transform:rotate(-14deg)}to{transform:rotate(14deg)}}
+@keyframes bob{from{transform:rotate(-2deg)}to{transform:rotate(2deg)}}
+@keyframes blink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.1)}}
+.bubble{position:relative;flex:1;min-width:14rem;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:.9rem 1.1rem;font-size:1.05rem}
+.bubble strong{display:block;font-size:1.5rem;letter-spacing:.04em;color:#ff9a9a;margin-bottom:.2rem}
+.bubble:before{content:"";position:absolute;left:-9px;top:40%;width:16px;height:16px;background:var(--card);border-left:1px solid var(--line);border-bottom:1px solid var(--line);transform:rotate(45deg)}
+@media (prefers-reduced-motion:reduce){.tv *{animation:none!important}}
+</style>
+<script>
+(function () {
+  let ac = null;
+  // Browsers allow sound only right after a click or key press: make the audio
+  // context then, play the three generated "ah" tones when needed.
+  function ctx() {
+    const C = window.AudioContext || window.webkitAudioContext;
+    if (!C) return null;
+    if (!ac) ac = new C();
+    if (ac.state === 'suspended') ac.resume();
+    return ac;
+  }
+  function nope() {
+    const a = ctx(); if (!a) return;
+    [0, .28, .56].forEach((t, i) => {
+      const o = a.createOscillator(), f = a.createBiquadFilter(), g = a.createGain(), at = a.currentTime + t;
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime([330, 311, 294][i], at);
+      o.frequency.linearRampToValueAtTime([300, 280, 250][i], at + .22);
+      f.type = 'bandpass'; f.frequency.value = 900; f.Q.value = 2.5;
+      g.gain.setValueAtTime(0, at);
+      g.gain.linearRampToValueAtTime(.35, at + .03);
+      g.gain.exponentialRampToValueAtTime(.001, at + .24);
+      o.connect(f).connect(g).connect(a.destination);
+      o.start(at); o.stop(at + .26);
+    });
+  }
+  document.getElementById('tv').addEventListener('click', nope);
+  // Log in in the background so a wrong password can sound on this page.
+  const form = document.getElementById('loginform'), err = document.getElementById('err');
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    ctx();
+    try {
+      const r = await fetch('/login', {method: 'POST', body: new URLSearchParams(new FormData(form))});
+      if (r.redirected) { location.href = r.url; return; }
+      const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+      const m = doc.getElementById('err');
+      err.textContent = (m && m.textContent.trim()) || 'Login failed.';
+      err.hidden = false;
+      form.password.value = '';
+      nope();
+    } catch (e) { form.submit(); }
+  });
+})();
+</script>
+{% else %}
 <p class="help">Forgot it? Reset from the Docker host: <code>docker exec m3usort-rs m3usort reset-admin</code></p>
+{% endif %}
 {% endblock %}
