@@ -28,7 +28,7 @@
 <div class="card" id="enrich">
   {% if !has_tmdb_key %}<div class="msg err">No TMDB key: only the provider's info is used. Set one under Admin → Settings → TMDB.</div>{% endif %}
   <table>
-    <tr><td><strong>TMDB ID enrichment</strong><div class="help">Asks the provider for each title's TMDB id (get_vod_info / get_series_info), one request per second, one at a time. Also confirms or removes ids still to verify. If the first 50 answers for movies or series hold no id at all, the rest of that kind is skipped for this run.</div></td>
+    <tr><td><strong>TMDB ID enrichment</strong><div class="help">Asks the provider for each title's TMDB id (get_vod_info / get_series_info), one request per second, one at a time. Also confirms or removes ids still to verify. If the first 50 answers for movies or series hold no id at all, that kind is skipped and not asked again for a week, or until the provider changes.</div></td>
       <td id="st-provider">{% if enrich_provider.running %}running: {{ enrich_provider.processed }} / {{ enrich_provider.total }}{% else %}last: {{ enrich_provider.last }}{% if !enrich_provider.message.is_empty() %} — {{ enrich_provider.message }}{% endif %}{% endif %}</td>
       <td class="act"><form method="post" action="/enrich/provider" style="margin:0"><button class="btn secondary" type="submit"{% if enrich_provider.running %} disabled{% endif %}>Run now</button></form></td></tr>
     <tr><td><strong>Cast enrichment</strong><div class="help">Reads Jellyfin's TMDB ids for titles in your library, then gets cast, posters, seasons and status from TMDB for every title with an id ({{ tmdb_parallel }} requests at a time, each TMDB id once). Never searches by name.</div></td>

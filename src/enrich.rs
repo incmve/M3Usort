@@ -32,6 +32,64 @@ use crate::web::AppState;
 const PROVIDER_DELAY: Duration = Duration::from_secs(1);
 /// Provider answers per kind to look at before deciding it never sends TMDB ids.
 const PROBE_LOOKUPS: usize = 50;
+/// After a probe finds no ids for a kind, that kind isn't asked again for this
+/// long (or until the provider server changes).
+const NO_ID_RETEST_SECS: i64 = 7 * 24 * 3600;
+
+/// Settings key that remembers "this provider sends no TMDB ids for this kind".
+/// Value: "<unix time of the probe>|<provider server>".
+fn no_id_key(kind: Kind) -> String {
+    format!("provider_no_tmdb_{}", kind.as_str())
+}
+
+/// When the remembered "no ids" result for this kind still holds: the time it
+/// was found. None when there is none, it is older than a week, or it was
+/// found with another provider server.
+async fn no_id_since(st: &AppState, kind: Kind) -> anyhow::Result<Option<i64>> {
+    let Some(v) = s::get(&st.db, &no_id_key(kind)).await? else {
+        return Ok(None);
+    };
+    let server = s::get(&st.db, s::PROVIDER_SERVER)
+        .await?
+        .unwrap_or_default();
+    Ok(parse_no_id(&v, &server, now_secs()))
+}
+
+fn parse_no_id(value: &str, server: &str, now: i64) -> Option<i64> {
+    let (ts, srv) = value.split_once('|')?;
+    let ts: i64 = ts.parse().ok()?;
+    (srv == server && now - ts < NO_ID_RETEST_SECS).then_some(ts)
+}
+
+async fn remember_no_id(st: &AppState, kind: Kind) -> anyhow::Result<()> {
+    let server = s::get(&st.db, s::PROVIDER_SERVER)
+        .await?
+        .unwrap_or_default();
+    s::set(
+        &st.db,
+        &no_id_key(kind),
+        &format!("{}|{server}", now_secs()),
+    )
+    .await
+}
+
+async fn forget_no_id(st: &AppState, kind: Kind) -> anyhow::Result<()> {
+    sqlx::query("DELETE FROM settings WHERE name = ?")
+        .bind(no_id_key(kind))
+        .execute(&st.db)
+        .await?;
+    Ok(())
+}
+
+/// Movies and series that have a TMDB id, for the "nothing new" message.
+async fn titles_with_id(st: &AppState) -> anyhow::Result<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT (SELECT COUNT(*) FROM movies WHERE tmdb_id IS NOT NULL AND tmdb_id != '')
+              + (SELECT COUNT(*) FROM series WHERE tmdb_id IS NOT NULL AND tmdb_id != '')",
+    )
+    .fetch_one(&st.db)
+    .await?)
+}
 /// Parallel TMDB detail requests. TMDB allows 20 connections per IP; the request
 /// rate itself is capped in tmdb.rs (40/s, under TMDB's ~50/s).
 pub const TMDB_PARALLEL: usize = 8;
@@ -465,12 +523,20 @@ fn running_flag<'a>(st: &'a AppState, job: &str) -> &'a AtomicBool {
 
 /// Provider job: items without an id, or with an unverified one. Library items
 /// first, then unverified ones, then newest.
-async fn provider_todo(st: &AppState) -> anyhow::Result<Vec<(Kind, i64)>> {
+/// A kind left out of this run because the provider recently sent no ids for it.
+struct NotAsked {
+    kind: Kind,
+    count: usize,
+    since: i64,
+}
+
+async fn provider_todo(st: &AppState) -> anyhow::Result<(Vec<(Kind, i64)>, Vec<NotAsked>)> {
     let mut out = Vec::new();
+    let mut not_asked = Vec::new();
     for kind in [Kind::Movie, Kind::Series] {
         let (table, id_col, _, _) = kind_parts(kind);
-        let ids: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT t.{id_col} FROM {table} t
+        let rows: Vec<(i64, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT t.{id_col}, t.tmdb_source IS 'unverified' FROM {table} t
              WHERE t.provider_checked IS NULL
                AND (t.tmdb_id IS NULL OR t.tmdb_id = '' OR t.tmdb_source = 'unverified')
              ORDER BY EXISTS (SELECT 1 FROM library_{table} l WHERE l.{id_col} = t.{id_col}) DESC,
@@ -478,9 +544,23 @@ async fn provider_todo(st: &AppState) -> anyhow::Result<Vec<(Kind, i64)>> {
         )))
         .fetch_all(&st.db)
         .await?;
-        out.extend(ids.into_iter().map(|i| (kind, i)));
+        match no_id_since(st, kind).await? {
+            // Unverified ids are still asked: they must be confirmed or removed.
+            Some(since) => {
+                let count = rows.iter().filter(|(_, unverified)| !unverified).count();
+                out.extend(
+                    rows.into_iter()
+                        .filter(|(_, unverified)| *unverified)
+                        .map(|(i, _)| (kind, i)),
+                );
+                if count > 0 {
+                    not_asked.push(NotAsked { kind, count, since });
+                }
+            }
+            None => out.extend(rows.into_iter().map(|(i, _)| (kind, i))),
+        }
     }
-    Ok(out)
+    Ok((out, not_asked))
 }
 
 /// One TMDB details request, written to every catalog item with that id.
@@ -572,8 +652,11 @@ async fn run_job_inner(st: &AppState, job: &'static str) -> anyhow::Result<Strin
     adopt_bulk_ids(&st.db).await?;
     let mut notes: Vec<String> = Vec::new();
     // Provider job: per item. Cast job: Jellyfin ids first, then per TMDB id.
+    let mut not_asked = Vec::new();
     let (provider_items, groups) = if job == JOB_PROVIDER {
-        (provider_todo(st).await?, Vec::new())
+        let (todo, na) = provider_todo(st).await?;
+        not_asked = na;
+        (todo, Vec::new())
     } else {
         match crate::jellyfin::sync_ids(st).await {
             Ok(Some((changed, seen))) => {
@@ -628,18 +711,43 @@ async fn run_job_inner(st: &AppState, job: &'static str) -> anyhow::Result<Strin
     let mut skipped = Vec::new();
     let mut found = 0usize;
     let result = if job == JOB_PROVIDER {
-        run_provider(st, provider_items, &p).await.map(|(s, f)| {
-            skipped = s;
-            found = f;
-        })
+        run_provider(st, provider_items, &p)
+            .await
+            .map(|(s, f, with_ids)| {
+                skipped = s;
+                found = f;
+                with_ids
+            })
     } else {
-        run_tmdb_pool(st, &key.unwrap_or_default(), groups, &p).await
+        run_tmdb_pool(st, &key.unwrap_or_default(), groups, &p)
+            .await
+            .map(|()| Vec::new())
     };
     writer.abort();
     p.save(&st.db).await;
-    result?;
+    let with_ids = result?;
+    // Remember a kind that had no ids, forget it once ids show up again.
+    for (kind, _) in &skipped {
+        remember_no_id(st, *kind).await?;
+    }
+    for kind in with_ids {
+        forget_no_id(st, kind).await?;
+    }
     let done = p.done.load(Ordering::SeqCst);
-    let mut msg = if p.stopped.load(Ordering::SeqCst) {
+    let mut msg = if items == 0 && !p.stopped.load(Ordering::SeqCst) {
+        if job == JOB_PROVIDER {
+            if not_asked.is_empty() {
+                "nothing new: every title was already asked".to_string()
+            } else {
+                "nothing to ask".to_string()
+            }
+        } else {
+            format!(
+                "nothing new: all {} titles with a TMDB id already have details",
+                titles_with_id(st).await?
+            )
+        }
+    } else if p.stopped.load(Ordering::SeqCst) {
         format!(
             "{done} of {items} done; stopped after {MAX_ERRORS_IN_A_ROW} failed requests in a row (rest is retried next run)"
         )
@@ -668,6 +776,21 @@ async fn run_job_inner(st: &AppState, job: &'static str) -> anyhow::Result<Strin
             parts.join(" and ")
         ));
     }
+    for na in &not_asked {
+        let days = ((na.since + NO_ID_RETEST_SECS - now_secs()) / 86_400).max(0) + 1;
+        let what = if na.kind == Kind::Movie {
+            "movies"
+        } else {
+            "series"
+        };
+        msg.push_str(&format!(
+            "; {} {what} not asked: no {} ids from the provider when tested {}, next test in {days} day{}",
+            na.count,
+            if na.kind == Kind::Movie { "movie" } else { "series" },
+            catalog::ago(na.since),
+            if days == 1 { "" } else { "s" },
+        ));
+    }
     for n in &notes {
         msg.push_str("; ");
         msg.push_str(n);
@@ -693,14 +816,15 @@ async fn run_job_inner(st: &AppState, job: &'static str) -> anyhow::Result<Strin
 /// If the first PROBE_LOOKUPS answers for a kind hold no TMDB id at all, the rest
 /// of that kind is skipped for this run: the provider doesn't send it there (e.g.
 /// get_series_info without a series TMDB id), so thousands of calls would gain
-/// nothing. The next run probes again with new titles. Unverified ids are never
-/// skipped: they must be confirmed or removed.
+/// nothing. That result is remembered for a week (see NO_ID_RETEST_SECS), so the
+/// daily runs don't spend the probe again. Unverified ids are never skipped:
+/// they must be confirmed or removed.
 /// Returns the skipped kinds with their counts, and how many answers had an id.
 async fn run_provider(
     st: &AppState,
     items: Vec<(Kind, i64)>,
     p: &Progress,
-) -> anyhow::Result<(Vec<(Kind, usize)>, usize)> {
+) -> anyhow::Result<(Vec<(Kind, usize)>, usize, Vec<Kind>)> {
     // The second counts from the start of the previous request, so a slow
     // answer (proxy + VPN) isn't followed by another full second of waiting.
     let mut next_start = tokio::time::Instant::now();
@@ -741,7 +865,11 @@ async fn run_provider(
             }
         }
     }
-    Ok((skipped, found))
+    let with_ids = [Kind::Movie, Kind::Series]
+        .into_iter()
+        .filter(|k| probe.get(k.as_str()).is_some_and(|c| c.1 > 0))
+        .collect();
+    Ok((skipped, found, with_ids))
 }
 
 async fn is_unverified(st: &AppState, kind: Kind, id: i64) -> anyhow::Result<bool> {
@@ -838,6 +966,21 @@ pub async fn maybe_run_daily(st: &AppState) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn no_id_memory() {
+        use super::{NO_ID_RETEST_SECS, parse_no_id};
+        let srv = "http://p:8080";
+        assert_eq!(parse_no_id("1000|http://p:8080", srv, 2000), Some(1000));
+        // other provider server: test again
+        assert_eq!(parse_no_id("1000|http://q:8080", srv, 2000), None);
+        // a week later: test again
+        assert_eq!(
+            parse_no_id("1000|http://p:8080", srv, 1000 + NO_ID_RETEST_SECS),
+            None
+        );
+        assert_eq!(parse_no_id("garbage", srv, 2000), None);
+    }
+
     use super::*;
 
     async fn db() -> (std::path::PathBuf, sqlx::SqlitePool) {
