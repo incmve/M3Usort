@@ -68,30 +68,30 @@ Versions and update check: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Commands
 
-The image has no shell (distroless: only the m3usort binary), so `docker exec -it … sh`
-and an Arcane/Portainer console don't work. Run a command directly instead:
+The image has no shell: it holds only the `m3usort` program. So `sh`, `bash`, `ls`
+and the Arcane/Portainer console don't work in this container. Type the commands below
+on the Docker host as shown (`m3usort-rs` is the default container name,
+`M3USORT_CONTAINER_NAME` in `.env`; run `docker compose` in the folder with
+`docker-compose.yml`).
 
-```bash
-docker exec m3usort-rs m3usort reset-admin          # app running
-docker exec m3usort-rs m3usort locked-ips
-docker compose run --rm m3usort rotate-key          # app stopped first: docker compose stop
-docker run --rm incmve/m3usort:rust gen-key         # no container needed
-```
+| What | Type on the Docker host |
+|---|---|
+| New random admin password, logs out all admin sessions | `docker exec m3usort-rs m3usort reset-admin` |
+| List IPs that are locked out | `docker exec m3usort-rs m3usort locked-ips` |
+| Clear a login lockout | `docker exec m3usort-rs m3usort reset-ip 192.168.1.20` (or `--all`) |
+| Check a backup and put it in place at the next start | `docker exec m3usort-rs m3usort restore /data/backups/<file>` (add `--without-credentials` for a backup made with another key) |
+| Version and commit | `docker exec m3usort-rs m3usort version` |
+| Re-encrypt stored credentials with a new key | `docker compose stop m3usort` then `docker compose run --rm m3usort rotate-key` (prints the new key; see [KEY-MANAGEMENT](docs/KEY-MANAGEMENT.md)) |
+| Print a new random key (no container needed) | `docker run --rm incmve/m3usort:rust gen-key` |
 
-`m3usort-rs` is the default container name (`M3USORT_CONTAINER_NAME` in `.env`).
+`serve` (the web app) and `healthcheck` (used by Docker's HEALTHCHECK) run by
+themselves; you never type them.
 
-```
-m3usort serve         Run the web app (default)
-m3usort gen-key       Print a new random M3USORT_KEY
-m3usort rotate-key    Re-encrypt stored credentials with a new key (app must be stopped)
-m3usort reset-admin   New random admin password, logs out all admin sessions
-m3usort reset-ip IP   Clear a login lockout (or --all)
-m3usort locked-ips    List IPs that are locked out
-m3usort restore FILE  Check a backup and put it in place at the next start
-                      (--without-credentials for a backup made with another key)
-m3usort version       Print version and commit
-m3usort healthcheck   Used by the Docker HEALTHCHECK
-```
+**Looking at files:** the data is a normal folder on the host (`M3USORT_DATA_PATH`:
+database, `backups/`, `logs/`). In the app: Admin → Files and Admin → Logs. For a
+throwaway shell with the same folders:
+`docker run --rm -it --volumes-from m3usort-rs busybox sh` (`/data` is the same as in
+M3Usort; gone on `exit`).
 
 ## Development
 
