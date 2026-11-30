@@ -231,7 +231,7 @@ fn open_path(p: &str) -> bool {
         || p == "/login"
         || p == "/api/version"
         || p == "/setup"
-        || p.starts_with("/setup/") // setup code; no admin exists yet
+        || p.starts_with("/setup/") // own gate: setup window + guest network
         || p.starts_with("/m3u/") // playlist password
 }
 

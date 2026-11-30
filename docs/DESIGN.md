@@ -45,8 +45,10 @@ is good enough.
    password are encrypted secrets. The live TV M3U URL is built from them.
    TMDB is tested with the same call the Python version uses
    (`/3/search/movie?api_key=…&query=…&language=en-US`).
-   A one-time setup code from the container log is required, so nobody else on the
-   LAN can claim the admin account first.
+   A fresh install accepts the wizard only for 10 minutes after the container starts
+   and only from the guest networks, so nobody else can claim the admin account
+   later (Portainer-style; replaced the setup code). The browser that started the
+   wizard may finish it after that. Missed it: restart the container.
 7. **Backup/restore:** backup = gzip'd database snapshot (`VACUUM INTO`, no key
    inside), daily with retention, optional SMB copy (pure-Rust `smb2` client, no C
    libraries). Restore from the wizard's first screen, Admin → Backups or the

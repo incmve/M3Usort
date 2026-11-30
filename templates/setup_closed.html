@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Setup is closed</h1>
+<div class="card">
+{% if expired %}
+  <p>M3Usort isn't set up yet, but the setup window has closed. For safety, setup is only open
+  for <strong>10 minutes</strong> after the container starts, so nobody else on your network can
+  claim the admin account.</p>
+  <p>Restart the container and open this page again within 10 minutes:</p>
+  <pre><code>docker restart {{ container }}</code></pre>
+  <p class="help">In Arcane: container → Restart. Already started the wizard in another browser? Continue there.</p>
+{% else %}
+  <p>Setup can only be done from your own network. Your address <code>{{ client }}</code> is not in
+  <code>M3USORT_GUEST_NETWORKS</code>.</p>
+  <p class="help">Open M3Usort from a device at home, or add your network to M3USORT_GUEST_NETWORKS in .env and recreate the container.</p>
+{% endif %}
+  <p><a class="btn secondary" href="/setup">Try again</a></p>
+</div>
+{% endblock %}

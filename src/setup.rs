@@ -5,14 +5,14 @@
 //! step you can jump to Finish and set the rest later under Admin → Settings.
 //! Every step validates (and tests live connections) before it is accepted.
 //! Wizard answers stay in memory until Finish, which saves everything in one
-//! transaction. Step 1 requires the one-time setup code from the container log.
+//! transaction. A fresh install is only open for SETUP_WINDOW after the start,
+//! and only from the guest networks (see `gate`).
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
 
 use askama::Template;
 use axum::Form;
-use axum::extract::{ConnectInfo, Path, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use sqlx::{Sqlite, Transaction};
@@ -292,7 +292,7 @@ pub fn step_info(step: u8) -> StepInfo {
     match step {
         1 => StepInfo {
             title: "Admin",
-            intro: "Enter the setup code from the container log (Arcane → container → Logs) and choose the admin password. \
+            intro: "Choose the admin password. \
                     The playlist password is optional: without it, playlist downloads stay off until you set one under Admin.",
         },
         2 => StepInfo {
@@ -333,12 +333,6 @@ fn fields(step: u8, d: &Draft, in_wizard: bool) -> Vec<Field> {
     let keep = "Already set. Leave empty to keep it.";
     match step {
         1 => vec![
-            Field::text(
-                "setup_code",
-                "Setup code",
-                "Shown in the container log as \"Setup code: …\"",
-                "",
-            ),
             Field::password(
                 "admin_password",
                 "Admin password",
@@ -913,8 +907,69 @@ pub async fn save_draft(
 #[template(path = "setup_start.html")]
 struct StartTpl {
     page: Page,
-    ask_code: bool,
+    /// "14:32 (9 minutes left)"
+    open_until: String,
     restore_url: &'static str,
+}
+
+#[derive(Template)]
+#[template(path = "setup_closed.html")]
+struct ClosedTpl {
+    page: Page,
+    /// Window passed (else: not from a guest network).
+    expired: bool,
+    container: String,
+    client: String,
+}
+
+/// How long a fresh install accepts the setup wizard after the container starts.
+pub const SETUP_WINDOW: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// Fresh install only: who may use the /setup pages. The browser that already
+/// started the wizard (valid setup cookie) may always finish it. Anyone else
+/// only within SETUP_WINDOW after the start and from a guest network (or from
+/// anywhere when M3USORT_GUEST_NETWORKS=none, as there is no guest network then).
+pub async fn gate(
+    st: &AppState,
+    client: std::net::IpAddr,
+    headers: &HeaderMap,
+) -> Option<Response> {
+    if draft_for(st, headers).is_some() {
+        return None;
+    }
+    let access = crate::access::get();
+    let from_home = access.guests.is_empty() || access.is_guest_network(client);
+    let expired = std::time::Instant::now() >= st.setup_until;
+    if from_home && !expired {
+        return None;
+    }
+    let mut resp = render(ClosedTpl {
+        page: Page::new("Setup closed"),
+        expired,
+        container: std::env::var("M3USORT_CONTAINER_NAME")
+            .ok()
+            .filter(|c| !c.trim().is_empty())
+            .unwrap_or_else(|| "m3usort-rs".into()),
+        client: client.to_string(),
+    });
+    *resp.status_mut() = StatusCode::FORBIDDEN;
+    Some(resp)
+}
+
+/// "14:32 (9 minutes left)" for the start page and the log.
+pub fn open_until_text(st: &AppState) -> String {
+    let left = st
+        .setup_until
+        .saturating_duration_since(std::time::Instant::now());
+    let at = crate::localtime::now()
+        .checked_add(jiff::SignedDuration::try_from(left).unwrap_or_default())
+        .map(|z| z.strftime("%H:%M").to_string())
+        .unwrap_or_default();
+    let min = left.as_secs().div_ceil(60);
+    format!(
+        "{at} ({min} minute{} left)",
+        if min == 1 { "" } else { "s" }
+    )
 }
 
 /// One form page. Used by the wizard and by Admin → Settings sections.
@@ -1007,13 +1062,13 @@ pub async fn start(State(st): State<AppState>) -> Response {
     }
     render(StartTpl {
         page: Page::new("Setup"),
-        ask_code: true,
+        open_until: open_until_text(&st),
         restore_url: "/setup/restore",
     })
 }
 
-/// First run: restore a backup instead of a new install. Needs the setup code
-/// (as the wizard), and only works while setup isn't finished.
+/// First run: restore a backup instead of a new install. Guarded like the
+/// wizard (setup window, guest network), and only while setup isn't finished.
 pub async fn restore(
     State(st): State<AppState>,
     headers: HeaderMap,
@@ -1026,17 +1081,6 @@ pub async fn restore(
         return reply(
             false,
             "Setup is already finished; restore under Admin → Backups.".into(),
-        );
-    }
-    let code = headers
-        .get("x-setup-code")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default()
-        .trim();
-    if code.is_empty() || !code.eq_ignore_ascii_case(&st.setup_code) {
-        return reply(
-            false,
-            "Wrong setup code. It is in the container log as \"Setup code: …\".".into(),
         );
     }
     crate::web::restore_and_restart(body.to_vec(), crate::web::without_credentials(&headers)).await
@@ -1095,7 +1139,6 @@ pub async fn show_step(
 pub async fn submit_step(
     State(st): State<AppState>,
     Path(step): Path<u8>,
-    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Form(form): Form<HashMap<String, String>>,
 ) -> Response {
@@ -1103,7 +1146,7 @@ pub async fn submit_step(
         return Redirect::to("/").into_response();
     }
     if step == 1 {
-        return submit_step1(&st, addr, &headers, &form).await;
+        return submit_step1(&st, &headers, &form).await;
     }
     let Some(mut d) = draft_for(&st, &headers).filter(|d| may_open(d, step)) else {
         return Redirect::to("/setup/1").into_response();
@@ -1128,34 +1171,11 @@ pub async fn submit_step(
 
 async fn submit_step1(
     st: &AppState,
-    addr: SocketAddr,
     headers: &HeaderMap,
     form: &HashMap<String, String>,
 ) -> Response {
-    let ip = addr.ip();
     let raw = |k: &str| form.get(k).cloned().unwrap_or_default();
     let mut d = draft_for(st, headers).unwrap_or_default();
-    if let Err(min) = st.limiter.check(ip).await {
-        return step_page(
-            1,
-            &d,
-            format!(
-                "Too many wrong setup codes. Try again in {min} minutes, or run: m3usort reset-ip {ip}"
-            ),
-        );
-    }
-    if !raw("setup_code")
-        .trim()
-        .eq_ignore_ascii_case(&st.setup_code)
-    {
-        st.limiter.fail(ip).await;
-        return step_page(
-            1,
-            &d,
-            "Wrong setup code. It is in the container log.".into(),
-        );
-    }
-    st.limiter.reset(ip).await;
 
     let (a1, a2) = (raw("admin_password"), raw("admin_password2"));
     let (p1, p2) = (raw("playlist_password"), raw("playlist_password2"));

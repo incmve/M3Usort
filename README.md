@@ -18,8 +18,8 @@ each one); you don't edit `docker-compose.yml`.
 1. Open `http://<host>:5051` (your `M3USORT_HOST_PORT`). It shows a generated
    `M3USORT_KEY`. Put it in `.env` **and in your password manager**.
 2. Run `docker compose up -d` again (Arcane: *Redeploy*). A restart is not enough.
-3. The setup wizard asks for the **setup code** from the container log
-   (`Setup code: XXXXXXXX`).
+3. The setup wizard is open for **10 minutes** after the container starts, so nobody
+   else can claim the admin account. Missed it? Restart the container.
 4. Set the admin password and the provider/proxy. Everything else (folders,
    Jellyfin, TMDB, schedules, backups, Gluetun) is optional: *Skip to finish* and set
    it later under **Admin → Settings**.

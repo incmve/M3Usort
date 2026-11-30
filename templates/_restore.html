@@ -1,8 +1,6 @@
 <div id="restore-box">
   <label for="rfile">Backup file (.db.gz)</label>
   <input type="file" id="rfile" accept=".gz,.db">
-  {% if ask_code %}<label for="rcode">Setup code</label>
-  <input type="text" id="rcode" autocomplete="off" placeholder="From the container log">{% endif %}
   <label class="check"><input type="checkbox" id="rnocred"> The backup was made with another M3USORT_KEY: restore it without its stored credentials</label>
   <p class="help">Normally the backup must have been made with the <strong>same M3USORT_KEY</strong> as in your .env now.
   With the box ticked, everything else comes back (settings, library, wanted list, admin password) and you enter the provider,
@@ -17,13 +15,11 @@
   go.addEventListener('click', async () => {
     const f = document.getElementById('rfile').files[0];
     if (!f) { st.textContent = 'Choose a backup file first.'; return; }
-    const code = document.getElementById('rcode');
     if (!confirm('Restore "' + f.name + '"? Everything changed since that backup is replaced.')) return;
     go.disabled = true; st.textContent = 'Uploading and checking…';
     try {
       const r = await fetch('{{ restore_url }}', {method: 'POST', body: f,
         headers: Object.assign({'Content-Type': 'application/octet-stream'},
-          code ? {'X-Setup-Code': code.value.trim()} : {},
           document.getElementById('rnocred').checked ? {'X-Without-Credentials': '1'} : {})});
       const j = await r.json();
       if (!j.ok) { st.textContent = j.message; go.disabled = false; return; }

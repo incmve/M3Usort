@@ -138,8 +138,8 @@ retention there; the settings page tests the share by writing a small file.
 
 **Restore**, three ways. Each checks the file first and changes nothing if it's wrong:
 - Admin → Backups → *Restore*: upload a backup.
-- First run (fresh install): the wizard's first page → *Restore from backup*. Needs
-  the setup code from the container log, like the wizard itself.
+- First run (fresh install): the wizard's first page → *Restore from backup*. Like the
+  wizard, only within 10 minutes after the container starts.
 - Command line: `docker exec m3usort-rs m3usort restore /data/backups/<file>`, then
   restart the container.
 

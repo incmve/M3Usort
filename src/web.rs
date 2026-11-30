@@ -35,7 +35,8 @@ pub struct AppState {
     pub http: reqwest::Client,
     pub signer: Arc<SessionSigner>,
     pub limiter: Arc<LoginLimiter>,
-    pub setup_code: Arc<String>,
+    /// A fresh install accepts the setup wizard until this moment.
+    pub setup_until: std::time::Instant,
     pub draft: Arc<Mutex<Option<(String, Draft)>>>,
     pub catalog_running: Arc<AtomicBool>,
     pub vod_running: Arc<AtomicBool>,
@@ -52,10 +53,19 @@ pub struct AppState {
 impl AppState {
     pub async fn new(db: SqlitePool, key: MasterKey, update: SharedStatus) -> anyhow::Result<Self> {
         let setup_done = s::setup_completed(&db).await?;
-        let setup_code = auth::random_code(8);
         let limiter = Arc::new(LoginLimiter::new(db.clone()));
+        let setup_until = std::time::Instant::now() + crate::setup::SETUP_WINDOW;
         if !setup_done {
-            tracing::warn!("Setup not finished. Setup code: {setup_code}");
+            let until = crate::localtime::now()
+                .checked_add(jiff::SignedDuration::from_secs(
+                    crate::setup::SETUP_WINDOW.as_secs() as i64,
+                ))
+                .map(|z| z.strftime("%H:%M").to_string())
+                .unwrap_or_default();
+            tracing::warn!(
+                "Setup not finished. The setup page is open until {until} ({} minutes); missed it? Restart the container.",
+                crate::setup::SETUP_WINDOW.as_secs() / 60
+            );
         }
         Ok(Self {
             signer: Arc::new(SessionSigner::new(*key.session_key())),
@@ -64,7 +74,7 @@ impl AppState {
             update,
             http: crate::integrations::http_client()?,
             limiter,
-            setup_code: Arc::new(setup_code),
+            setup_until,
             draft: Arc::new(Mutex::new(None)),
             catalog_running: Arc::new(AtomicBool::new(false)),
             vod_running: Arc::new(AtomicBool::new(false)),
@@ -231,6 +241,16 @@ async fn require_setup(State(st): State<AppState>, req: Request, next: Next) -> 
         p == "/healthcheck" || p == "/api/version" || p == "/setup" || p.starts_with("/setup/");
     if !st.is_setup_done() && !open {
         return Redirect::to("/setup").into_response();
+    }
+    if !st.is_setup_done() && (p == "/setup" || p.starts_with("/setup/")) {
+        let client = req
+            .extensions()
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .map(|c| c.0.ip())
+            .unwrap_or(std::net::IpAddr::from([0, 0, 0, 0]));
+        if let Some(closed) = crate::setup::gate(&st, client, req.headers()).await {
+            return closed;
+        }
     }
     next.run(req).await
 }
@@ -2459,7 +2479,6 @@ struct BackupsTpl {
     last_when: String,
     schedule: String,
     backups: Vec<crate::backup::Local>,
-    ask_code: bool,
     restore_url: &'static str,
 }
 
@@ -2512,7 +2531,6 @@ async fn backups_page(State(st): State<AppState>, Query(q): Query<MsgErrQuery>) 
         last,
         schedule,
         backups,
-        ask_code: false,
         restore_url: "/admin/backups/restore",
     })
 }
