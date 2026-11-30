@@ -173,6 +173,15 @@ pub fn app_router(state: AppState) -> Router {
         .route("/jellyfin/seasons/{id}", get(jellyfin_seasons))
         .route("/jellyfin/remove/{id}", post(jellyfin_remove))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_admin));
+    // Admin-only pages that keep their short paths (not under /admin).
+    let admin_top = Router::new()
+        .route("/library", get(library_page))
+        .route("/vod/run", post(vod_run))
+        .route("/enrich/{job}", post(enrich_run))
+        .route("/api/enrich-status", get(enrich_status))
+        .route("/playlist", get(playlist_page))
+        .route("/playlist/refresh", post(playlist_refresh))
+        .route_layer(middleware::from_fn_with_state(state.clone(), require_admin));
 
     Router::new()
         .route("/healthcheck", get(|| async { "ok" }))
@@ -184,19 +193,13 @@ pub fn app_router(state: AppState) -> Router {
         .route("/series", get(series_page))
         .route("/new", get(new_page))
         .route("/catalog/refresh", post(catalog_refresh))
-        .route("/library", get(library_page))
         .route("/library/movie/{id}", post(add_movie))
         .route("/library/series/{id}", post(add_series))
-        .route("/wanted", post(wanted_add))
+        .route("/wanted", get(wanted_page).post(wanted_add))
         .route("/wanted/{id}/delete", post(wanted_delete))
-        .route("/vod/run", post(vod_run))
         .route("/movies/{id}", get(movie_detail))
         .route("/series/{id}", get(series_detail))
         .route("/actor/{id}", get(actor_page))
-        .route("/enrich/{job}", post(enrich_run))
-        .route("/api/enrich-status", get(enrich_status))
-        .route("/playlist", get(playlist_page))
-        .route("/playlist/refresh", post(playlist_refresh))
         .route("/m3u/{file}", get(m3u_download))
         .route("/setup", get(setup::start))
         .route(
@@ -211,6 +214,7 @@ pub fn app_router(state: AppState) -> Router {
         )
         .route("/login", get(login_page).post(login))
         .nest("/admin", admin)
+        .merge(admin_top)
         .layer(middleware::from_fn_with_state(
             state.clone(),
             crate::access::guest_gate,
@@ -351,7 +355,7 @@ fn add_response(headers: &HeaderMap, r: anyhow::Result<String>) -> Response {
         .and_then(|r| reqwest::Url::parse(r).ok())
         .map(|u| u.path().to_string())
         .filter(|p| p.starts_with('/') && !p.starts_with("//"))
-        .unwrap_or_else(|| "/library".into());
+        .unwrap_or_else(|| "/".into());
     Redirect::to(&back).into_response()
 }
 
@@ -386,9 +390,7 @@ async fn add_series(
 struct LibraryTpl {
     page: Page,
     message: String,
-    wanted_movies: Vec<WantedRow>,
-    wanted_series: Vec<WantedRow>,
-    found: Vec<WantedRow>,
+    wanted_count: usize,
     movies: Vec<MovieRow>,
     series: Vec<SeriesRow>,
     ids: enrich::IdCounts,
@@ -457,29 +459,10 @@ async fn library_page(
     Query(q): Query<MsgQuery>,
 ) -> Response {
     let r = async {
-        let wanted: Vec<WantedDbRow> = sqlx::query_as(
-            "SELECT id, kind, term, created_at, last_check, found_at, found_names FROM wanted ORDER BY id DESC LIMIT 300",
-        )
-        .fetch_all(&st.db)
-        .await?;
         let date = crate::localtime::date;
-        let (mut pending, mut found) = (Vec::new(), Vec::new());
-        for (id, kind, term, created, check, found_at, names) in wanted {
-            let row = WantedRow {
-                id,
-                kind,
-                term,
-                created: date(created),
-                checked: check.is_some(),
-                last_check: check.map(catalog::ago).unwrap_or_else(|| "not yet".into()),
-                note: names.unwrap_or_default(),
-            };
-            if let Some(f) = found_at {
-                found.push(WantedRow { last_check: date(f), ..row });
-            } else {
-                pending.push(row);
-            }
-        }
+        let pending: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM wanted WHERE found_at IS NULL")
+            .fetch_one(&st.db)
+            .await?;
         let movies: Vec<(i64, String, i64, String, bool)> = sqlx::query_as(
             "SELECT l.stream_id, l.folder, l.added_at, l.via, m.stream_id IS NOT NULL
              FROM library_movies l LEFT JOIN movies m ON m.stream_id = l.stream_id
@@ -531,10 +514,10 @@ async fn library_page(
             folders_missing.push("series");
         }
         let scheduler_on = s::get(&st.db, s::VOD_SCHEDULER_ENABLED).await?.as_deref() == Some("1");
-        anyhow::Ok((pending, found, movies, series, last, folders_missing, scheduler_on))
+        anyhow::Ok((pending, movies, series, last, folders_missing, scheduler_on))
     }
     .await;
-    let (pending, found, movies, series, last, folders_missing, scheduler_on) = match r {
+    let (pending, movies, series, last, folders_missing, scheduler_on) = match r {
         Ok(v) => v,
         Err(e) => {
             return (
@@ -547,13 +530,7 @@ async fn library_page(
     render(LibraryTpl {
         page: Page::nav("Library", st.is_admin(&headers).await),
         message: q.msg.unwrap_or_default(),
-        wanted_movies: pending
-            .iter()
-            .filter(|w| w.kind == "movie")
-            .cloned()
-            .collect(),
-        wanted_series: pending.into_iter().filter(|w| w.kind != "movie").collect(),
-        found,
+        wanted_count: usize::try_from(pending).unwrap_or(0),
         movies,
         series,
         ids: enrich::id_counts(&st.db).await.unwrap_or_default(),
@@ -579,6 +556,69 @@ async fn library_page(
             .ok()
             .flatten()
             .is_some(),
+    })
+}
+
+#[derive(Template)]
+#[template(path = "wanted.html")]
+struct WantedTpl {
+    page: Page,
+    message: String,
+    wanted_movies: Vec<WantedRow>,
+    wanted_series: Vec<WantedRow>,
+    found: Vec<WantedRow>,
+}
+
+/// Wanted list: for guests too (the Library page is admin-only).
+async fn wanted_page(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<MsgQuery>,
+) -> Response {
+    let rows: Vec<WantedDbRow> = match sqlx::query_as(
+        "SELECT id, kind, term, created_at, last_check, found_at, found_names FROM wanted ORDER BY id DESC LIMIT 300",
+    )
+    .fetch_all(&st.db)
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("database error: {e}"),
+            )
+                .into_response();
+        }
+    };
+    let date = crate::localtime::date;
+    let (mut movies, mut series, mut found) = (Vec::new(), Vec::new(), Vec::new());
+    for (id, kind, term, created, check, found_at, names) in rows {
+        let row = WantedRow {
+            id,
+            kind,
+            term,
+            created: date(created),
+            checked: check.is_some(),
+            last_check: check.map(catalog::ago).unwrap_or_else(|| "not yet".into()),
+            note: names.unwrap_or_default(),
+        };
+        if let Some(f) = found_at {
+            found.push(WantedRow {
+                last_check: date(f),
+                ..row
+            });
+        } else if row.kind == "movie" {
+            movies.push(row);
+        } else {
+            series.push(row);
+        }
+    }
+    render(WantedTpl {
+        page: Page::nav("Wanted", st.is_admin(&headers).await),
+        message: q.msg.unwrap_or_default(),
+        wanted_movies: movies,
+        wanted_series: series,
+        found,
     })
 }
 
@@ -608,13 +648,11 @@ async fn wanted_add(State(st): State<AppState>, Form(f): Form<WantedForm>) -> Re
         .await
         {
             Ok(r) if r.rows_affected() == 0 => format!("'{term}' is already on the wanted list."),
-            Ok(_) => format!(
-                "'{term}' added. It is searched on the next VOD run (or click Start download now)."
-            ),
+            Ok(_) => format!("'{term}' added. It is searched on the next VOD run."),
             Err(e) => format!("Saving failed: {e}"),
         }
     };
-    redirect_with_msg("/library", &msg)
+    redirect_with_msg("/wanted", &msg)
 }
 
 async fn wanted_delete(State(st): State<AppState>, Path(id): Path<i64>) -> Response {
@@ -622,10 +660,10 @@ async fn wanted_delete(State(st): State<AppState>, Path(id): Path<i64>) -> Respo
         .bind(id)
         .execute(&st.db)
         .await;
-    redirect_with_msg("/library", "Removed from the wanted list.")
+    redirect_with_msg("/wanted", "Removed from the wanted list.")
 }
 
-/// "Start download now" (guests may, as in Python). Refused while a run is busy
+/// "Start download now" on the Library page (admin only). Refused while a run is busy
 /// or within 5 minutes of the last one (Python had a 300 s cooldown in the browser).
 async fn vod_run(State(st): State<AppState>) -> Response {
     let last: Option<i64> = sqlx::query_scalar("SELECT MAX(started) FROM vod_runs")

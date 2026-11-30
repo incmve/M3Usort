@@ -19,9 +19,10 @@ is good enough.
 1. **.strm files stay compatible.** Same layout and content as now:
    `Movie/Movie.strm` and `Series/Series SxxEyy.strm`, pointing at the iptv-proxy
    URL with the proxy credentials (by design; not the provider's).
-2. **Single admin, guests by default.** No login for guests; guests keep the rights
-   they have today (browse, search, add/remove wanted, trigger downloads).
-   Admin pages need the admin password.
+2. **Single admin, guests by default.** No login for guests. Guests browse and
+   search Movies/Series/New, add titles to the library, refresh the catalog and
+   manage the Wanted list (own page). Library (VOD run, metadata jobs), Live TV
+   playlist and all /admin pages need the admin password.
 3. **Trusted networks:** guest access only from `M3USORT_GUEST_NETWORKS`
    (default: LAN ranges + Tailscale). Outside those, a login is required. This never
    skips the admin password. Behind a reverse proxy, only `M3USORT_TRUSTED_PROXIES`

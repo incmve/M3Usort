@@ -90,9 +90,10 @@ nav.tabs a{margin-right:1rem}
   <a href="/movies">Movies</a>
   <a href="/series">Series</a>
   <a href="/new">New</a>
-  <a href="/library">Library</a>
-  <a href="/playlist">Live TV</a>
+  <a href="/wanted">Wanted</a>
   {% if page.is_admin %}
+    <a href="/library">Library</a>
+    <a href="/playlist">Live TV</a>
     <a href="/admin/jellyfin">Jellyfin</a>
     <a href="/admin">Admin</a>
     <form method="post" action="/admin/logout" style="margin:0"><button type="submit">Log out</button></form>
