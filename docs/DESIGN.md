@@ -24,7 +24,7 @@ is good enough.
    manage the Wanted list (own page). Library (VOD run, metadata jobs), Live TV
    playlist and all /admin pages need the admin password.
 3. **Trusted networks:** guest access only from `M3USORT_GUEST_NETWORKS`
-   (default: LAN ranges + Tailscale). Outside those, a login is required. This never
+   (default: private LAN ranges + Tailscale 100.64.0.0/10; via a subnet router Tailscale arrives as LAN). Outside those, a login is required. This never
    skips the admin password. Behind a reverse proxy, only `M3USORT_TRUSTED_PROXIES`
    may set the client IP via `X-Forwarded-For`.
 4. **Dropped:** demo mode (fake Xtream API), Live TV player (for now).

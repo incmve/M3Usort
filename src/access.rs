@@ -121,7 +121,7 @@ impl Access {
                 nets = parse_list(DEFAULT_GUEST_NETWORKS).0;
             }
             let text = if g.is_empty() {
-                "default (LAN, loopback, Tailscale)".to_string()
+                "default (private LAN ranges, loopback, Tailscale 100.x)".to_string()
             } else {
                 nets.iter()
                     .map(Net::to_string)

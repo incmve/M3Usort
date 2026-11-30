@@ -29,9 +29,11 @@ each one); you don't edit `docker-compose.yml`.
 - **Guests** (no login, only from your own networks): browse Movies, Series and New,
   add titles to the library, manage the Wanted list.
 - **Admin**: also Library, Live TV, Jellyfin and Admin.
-- Outside your networks every page asks for the admin password. Your networks are
-  LAN and Tailscale by default: `M3USORT_GUEST_NETWORKS`. Behind a reverse proxy,
-  set `M3USORT_TRUSTED_PROXIES`.
+- Outside your networks every page asks for the admin password. By default your
+  networks are the private LAN ranges and Tailscale addresses (100.x); change with
+  `M3USORT_GUEST_NETWORKS`. Through a Tailscale subnet router you arrive with the
+  router's LAN address, so that counts as LAN. Behind a reverse proxy, set
+  `M3USORT_TRUSTED_PROXIES`. **Admin → Access** shows the address M3Usort sees for you.
 - 5 wrong passwords lock that IP out for 30 minutes.
 
 ## Backups and logs
