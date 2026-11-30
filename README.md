@@ -68,6 +68,18 @@ Versions and update check: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Commands
 
+The image has no shell (distroless: only the m3usort binary), so `docker exec -it … sh`
+and an Arcane/Portainer console don't work. Run a command directly instead:
+
+```bash
+docker exec m3usort-rs m3usort reset-admin          # app running
+docker exec m3usort-rs m3usort locked-ips
+docker compose run --rm m3usort rotate-key          # app stopped first: docker compose stop
+docker run --rm incmve/m3usort:rust gen-key         # no container needed
+```
+
+`m3usort-rs` is the default container name (`M3USORT_CONTAINER_NAME` in `.env`).
+
 ```
 m3usort serve         Run the web app (default)
 m3usort gen-key       Print a new random M3USORT_KEY
