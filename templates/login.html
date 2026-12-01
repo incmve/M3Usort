@@ -38,7 +38,7 @@
 <div class="msg err" id="err"{% if error.is_empty() %} hidden{% endif %}>{{ error }}</div>
 <form method="post" action="/login" class="card" id="loginform">
   <label for="password">Admin password</label>
-  <input type="password" id="password" name="password" autofocus autocomplete="current-password">
+  <input type="password" id="password" name="password" data-autofocus autocomplete="current-password">
   {% if outside %}<input type="hidden" name="outside" value="1">{% endif %}
   <div class="actions"><span></span><button class="btn" type="submit">Log in</button></div>
 </form>

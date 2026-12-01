@@ -132,5 +132,14 @@ document.addEventListener('submit', async (ev) => {
 });
 </script>
 <footer{% block footclass %}{% endblock %}>{{ page.version }}</footer>
+<script>
+// Autofocus only with a mouse: on phones and tablets it would pop up the keyboard
+// on page load. There the keyboard only opens when you tap a field.
+(function () {
+  if (!matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+  const el = document.querySelector('[data-autofocus]');
+  if (el) { el.focus(); if (el.setSelectionRange && el.value) el.setSelectionRange(el.value.length, el.value.length); }
+})();
+</script>
 </body>
 </html>

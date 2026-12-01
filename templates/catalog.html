@@ -2,9 +2,9 @@
 {% block mainclass %} class="wide"{% endblock %}
 {% block footclass %} class="wide"{% endblock %}
 {% block content %}
-<h1>{{ kind }} <span class="help" style="font-size:1rem">{{ total }} found</span></h1>
+<h1>{{ kind }} <span class="help" style="font-size:1rem" id="total">{{ total }} found</span></h1>
 <form method="get" action="{{ path }}" class="filters">
-  <input type="text" name="q" value="{{ q }}" placeholder="Search {{ kind|lower }}…" autofocus>
+  <input type="text" name="q" value="{{ q }}" placeholder="Search {{ kind|lower }}…" data-autofocus autocomplete="off" enterkeyhint="search">
   <select name="category">
     <option value="">All categories</option>
     {% for (id, name) in categories %}<option value="{{ id }}"{% if id.as_str() == category.as_str() %} selected{% endif %}>{{ name }}</option>{% endfor %}
@@ -18,6 +18,7 @@
   <span class="check"><input type="checkbox" id="nsfw" name="nsfw" value="1"{% if nsfw %} checked{% endif %}><label for="nsfw">Show adult</label></span>
   <button class="btn" type="submit">Search</button>
 </form>
+<div id="results">
 {% if empty_catalog %}
   <div class="card">The catalog is empty. Go to the <a href="/">dashboard</a> and click <em>Refresh catalog now</em>.</div>
 {% elif items.is_empty() %}
@@ -35,4 +36,44 @@
   {% if page_no < pages %}<a class="btn secondary" href="{{ self.page_link(page_no + 1) }}">Next →</a>{% endif %}
 </div>
 {% endif %}
+</div>
+<script>
+// Search while typing: after a 0.3 s pause, fetch the same page with the new
+// filters and swap only the results. Never moves the focus, so it never opens
+// a phone keyboard by itself.
+(function () {
+  const form = document.querySelector('form.filters');
+  if (!form || !window.fetch) return;
+  let timer = null, ctl = null, seq = 0;
+  async function run() {
+    const params = new URLSearchParams(new FormData(form));
+    for (const [k, v] of [...params]) if (!v) params.delete(k);
+    const url = form.getAttribute('action') + (params.toString() ? '?' + params : '');
+    const my = ++seq;
+    if (ctl) ctl.abort();
+    ctl = new AbortController();
+    try {
+      const r = await fetch(url, {signal: ctl.signal});
+      const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+      if (my !== seq) return; // a newer search is on its way
+      const fresh = doc.getElementById('results');
+      if (!fresh) { location.href = url; return; }
+      document.getElementById('results').replaceWith(fresh);
+      document.getElementById('total').textContent = doc.getElementById('total').textContent;
+      history.replaceState(null, '', url);
+    } catch (e) {
+      if (e.name !== 'AbortError') location.href = url;
+    }
+  }
+  form.q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 300); });
+  form.querySelectorAll('select, input[type=checkbox]').forEach(el => el.addEventListener('change', run));
+  form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    clearTimeout(timer);
+    run();
+    // Enter/Search on a phone keyboard: close the keyboard so the results show.
+    if (!matchMedia('(hover: hover) and (pointer: fine)').matches) form.q.blur();
+  });
+})();
+</script>
 {% endblock %}
