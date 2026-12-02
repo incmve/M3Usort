@@ -1297,7 +1297,7 @@ dependencies = [
 
 [[package]]
 name = "m3usort"
-version = "0.1.0"
+version = "3.0.0"
 dependencies = [
  "aes",
  "anyhow",
