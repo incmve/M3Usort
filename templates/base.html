@@ -9,7 +9,9 @@
 :root{--bg:#16181d;--panel:#1e2128;--line:#2d313b;--text:#e6e6e6;--muted:#9aa0aa;--accent:#7cc4ff;--ok:#3d7a4a;--okbg:#1f3a24;--err:#a34848;--errbg:#3a1f1f}
 *{box-sizing:border-box}
 body{font-family:system-ui,sans-serif;background:var(--bg);color:var(--text);margin:0;line-height:1.5}
-header{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem 1rem;padding:.7rem 1.2rem;background:var(--panel);border-bottom:1px solid var(--line)}
+header{position:sticky;top:0;z-index:50;transition:transform .25s ease;display:flex;flex-wrap:wrap;align-items:center;gap:.4rem 1rem;padding:.7rem 1.2rem;background:var(--panel);border-bottom:1px solid var(--line)}
+header.away{transform:translateY(-100%)}
+@media (prefers-reduced-motion:reduce){header{transition:none}}
 header .brand{font-weight:700;color:var(--accent);text-decoration:none;margin-right:auto}
 header a,header button{color:var(--text);text-decoration:none;background:none;border:0;font:inherit;cursor:pointer}
 main{max-width:46rem;margin:2rem auto;padding:0 1rem}
@@ -139,6 +141,28 @@ document.addEventListener('submit', async (ev) => {
   if (!matchMedia('(hover: hover) and (pointer: fine)').matches) return;
   const el = document.querySelector('[data-autofocus]');
   if (el) { el.focus(); if (el.setSelectionRange && el.value) el.setSelectionRange(el.value.length, el.value.length); }
+})();
+</script>
+<script>
+// Menu stays on screen. On touch screens it slides away while you scroll down
+// and comes back as soon as you scroll up (like Chrome's address bar).
+(function () {
+  const h = document.querySelector('header');
+  if (!h || matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+  let last = scrollY, busy = false;
+  addEventListener('scroll', () => {
+    if (busy) return;
+    busy = true;
+    requestAnimationFrame(() => {
+      const y = scrollY;
+      if (y > last + 6 && y > h.offsetHeight) h.classList.add('away');
+      else if (y < last - 6 || y <= 0) h.classList.remove('away');
+      last = y;
+      busy = false;
+    });
+  }, {passive: true});
+  // Tabbing to a menu link brings the menu back.
+  h.addEventListener('focusin', () => h.classList.remove('away'));
 })();
 </script>
 </body>
