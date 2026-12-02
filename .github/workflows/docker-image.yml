@@ -106,5 +106,10 @@ jobs:
           else
             FLAGS="--latest"
           fi
-          gh release create "$GITHUB_REF_NAME" --title "M3Usort ${GITHUB_REF_NAME#v}" \
-            --generate-notes $FLAGS
+          # Made the tag via GitHub's "Draft a new release"? Then the release exists.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists"
+          else
+            gh release create "$GITHUB_REF_NAME" --title "M3Usort ${GITHUB_REF_NAME#v}" \
+              --generate-notes $FLAGS
+          fi

@@ -2,7 +2,7 @@
 
 ## Where the version comes from
 
-- **Version:** `version` in `Cargo.toml` (semver, e.g. `0.2.0`).
+- **Version:** `version` in `Cargo.toml` (semver, e.g. `3.0.0`).
 - **Commit:** the git commit, baked in by CI as build arg `M3USORT_GIT_SHA`.
   Local builds show `dev`.
 
@@ -10,7 +10,7 @@ Shown in the page footer, in the log at start, with `m3usort version`, and as JS
 
 ```
 GET /api/version
-{"version":"0.2.0","commit":"b83609d…","enabled":true,"latest":"0.3.0",
+{"version":"3.0.0","commit":"b83609d…","enabled":true,"latest":"3.1.0",
  "update_available":true,"release_url":"https://github.com/…","checked_at":"…","error":null}
 ```
 
@@ -27,21 +27,23 @@ The Python tags `alpha` and `beta` are no longer built.
 
 ## Making a release
 
+Versions start at **3.0.0** (the Python version ended at 2.0.6; old Python image
+tags like `1.0.0` stay on Docker Hub).
+
 1. Bump `version` in `Cargo.toml` (run `cargo build` once so `Cargo.lock` follows).
 2. Commit and push to `main`.
-3. Tag and push:
-   ```
-   git tag v0.2.0
-   git push origin v0.2.0
-   ```
+3. Tag, either:
+   - on your PC: `git tag v3.0.0 && git push origin v3.0.0`, or
+   - on GitHub: Releases → *Draft a new release* → *Choose a tag* → type `v3.0.0` →
+     *Create new tag on publish* → target `main` → *Publish release*.
 4. CI then:
    - runs tests and clippy,
    - **fails if the tag doesn't match `Cargo.toml`**,
-   - builds and pushes `latest` and `0.2.0` (Docker Hub and ghcr.io),
+   - builds and pushes `latest` and `3.0.0` (Docker Hub and ghcr.io),
    - creates a GitHub release with generated notes, marked as the repo's latest.
 
-A tag with a suffix (`v0.3.0-beta.1`) becomes a pre-release, and only gets its
-own image tag (`0.3.0-beta.1`).
+A tag with a suffix (`v3.1.0-beta.1`) becomes a pre-release, and only gets its
+own image tag (`3.1.0-beta.1`).
 
 The old image tag `rust` is no longer published.
 

@@ -44,5 +44,6 @@ In this order:
 
 ## Later
 
-- [ ] Release `v1.0.0` when you're happy with the tests: bump `version` in
-      `Cargo.toml`, push, then `git tag v1.0.0 && git push origin v1.0.0`.
+- [ ] First release **`v3.0.0`** when you're happy with the tests (3.0.0: a new major
+      version after Python 2.0.6, and no clash with old Python image tags such as
+      `1.0.0`). See [RELEASING.md](RELEASING.md).
