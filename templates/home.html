@@ -4,7 +4,7 @@
 {% block content %}
 {% match update_banner %}
   {% when Some((latest, url)) %}
-    <div class="msg ok">Update available: <strong>{{ latest }}</strong>. <a href="{{ url }}">Release notes</a></div>
+    <div class="msg ok">Update available: <strong>{{ latest }}</strong>. <a href="{{ url }}">Changelog</a></div>
   {% when None %}
 {% endmatch %}
 {% if !message.is_empty() %}<div class="msg ok">{{ message }}</div>{% endif %}
