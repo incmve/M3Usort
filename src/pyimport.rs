@@ -78,7 +78,7 @@ pub fn list(src: &str, name: &str) -> Option<(Vec<String>, usize)> {
 
 /// Parse a Python string literal starting at `i` (a quote). Returns the value
 /// and the index after the closing quote.
-fn string(src: &str, i: usize) -> Option<(String, usize)> {
+pub(crate) fn string(src: &str, i: usize) -> Option<(String, usize)> {
     let b = src.as_bytes();
     let q = b[i];
     let triple = b.len() >= i + 3 && b[i + 1] == q && b[i + 2] == q;

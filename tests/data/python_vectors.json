@@ -1,0 +1,15 @@
+{
+ "secret": "Test-Secret-Key_42",
+ "url_plain": "http://127.0.0.1:5098/get.php?username=user1&password=p%40ss%26w0rd&type=m3u_plus&output=ts",
+ "jelly_plain": "0123456789abcdef0123456789abcdef",
+ "tmdb_plain": "tmdbkey-ABC",
+ "smb_plain": "smb-pass!",
+ "url_enc": "enc:gAAAAABrD-vlvG0eYNt0ATP9K26NRFJdGvF0GxHasi6iS8oILf9iJZb9oYGWHvmgQwKijp4kGmSk3W-GuPw0fMKO6OXyR1T-Q2Z3VfwUxzbFtzMPg5ZQyMan3_ROfMLwd1xgPJoDXfIo6awVZpWUXZerC7D7XK0q3K2HJQsuldGt4E-bLl1ghL3t__9-vauSyZLPv3fDvj7g",
+ "jelly_enc": "enc:gAAAAABrD-vlq_cptnDXv0teDo684n8VOm15hpytF5FMNoLk31ExmE40NNXRUF5xp_eBPZ0cSk6h_MGCPoVuAlqd_cO1JJH-WYXJQJHkWiRPjmtuA9Xk_wHIXra2snkmJKoXq1Db6giV",
+ "tmdb_enc": "enc:gAAAAABrD-vlbexHU4pqjCSQSHg7G_L8_FEMsfNhmEn6KPQ6A8OhwTpX_Md6fPqfJjRqgc1jEmyDLHHcXbw1BUi67x152RxN7A==",
+ "smb_enc": "enc:gAAAAABrD-vly0TiAAbnU3SkMbmhCj9uMMlotx1aU6VZ6ZnFX1V5iSXT62PgfCzRh0Ghc13b4HYeZn528hyj8nunRBWx_2JWwA==",
+ "admin_scrypt": "scrypt:32768:8:1$viV2DrI1N48T1nmT$49f66a572a52961785369d13330d28e9e76507de3716a273644339c547aa3013ee2f624bbdcc2c03b1120bd3dd314a53e2f8362b62c3f0a102f4973798297be9",
+ "playlist_scrypt": "scrypt:32768:8:1$ArNdbXBpw1kPiz2x$a768d53336c68eca94d0115bb81597a235f769831b5ae7ed55720e8ee1bb0844c49fffd1eb229ef713878e63f235160d2172280a19a3ee7c9e1186c565b27502",
+ "admin_pbkdf2": "pbkdf2:sha256:600000$dfacJObZ5CxYhj2x$8dcc8941bcef2fdee697fc0529791232d2b45de9dea46b26dd439c6ef0798a2f",
+ "unicode_scrypt": "scrypt:32768:8:1$2Kcpp3PQGCzRjWNQ$a43ed281a97d5059a6c1e0ee7800b310fd83549b65b452863063f7da98a17f9dfec1b351a40ee8e7edf71808412c21f1db1b11e15df06b5bc3d7e3657c07b2b8"
+}

@@ -159,6 +159,14 @@ is good enough.
         page (3 s timeout, 1 minute cache); red with "Unreachable", "VPN down" or
         "Refused". Empty URL: no card, key removed.
 
+      - [x] Moving from Python (`pymigrate.rs`): the wizard's start page reads a Python
+        `config.py` (+ its SECRET_KEY for the Fernet-encrypted fields) and fills every
+        step; lists are imported at Finish. Werkzeug password hashes (scrypt, pbkdf2)
+        are accepted and replaced by Argon2 at first use, so playlist links keep
+        working. Started with a Python compose (no key, /data/M3Usort/config.py) the
+        app stops with a page that explains it. Guide: docs/MOVING-FROM-PYTHON.md.
+      - [x] Wizard step 1: tick "M3USORT_KEY stored outside this server" to continue.
+
 ### Nice to have
 
 - Live TV player in the browser.

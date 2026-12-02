@@ -16,6 +16,7 @@ mod localtime;
 mod logfile;
 mod playlist;
 mod pyimport;
+mod pymigrate;
 mod settings;
 mod setup;
 mod tmdb;
@@ -133,7 +134,17 @@ async fn serve() -> anyhow::Result<()> {
     info!("{}", version::version_line());
     let update = version::spawn_checker();
 
+    // The Python M3Usort keeps config.py in /data/M3Usort. Started with a Python
+    // compose (no M3USORT_KEY, /data not a volume) the database would be lost.
+    let python_setup = cfg.key.is_none() && cfg.data_dir.join("M3Usort/config.py").exists();
     let router = match (&cfg.key, db_exists) {
+        _ if python_setup => {
+            error!(
+                "This looks like a Python M3Usort setup (/data/M3Usort/config.py, no M3USORT_KEY). \
+                 Use image incmve/m3usort:alpha for it, or install this version next to it: see MOVING-FROM-PYTHON.md"
+            );
+            web::blocked_router(Blocked::PythonSetup)
+        }
         (None, false) => {
             let suggested = crypto::generate_key();
             warn!("M3USORT_KEY is not set. Add this line to .env and recreate the container:");

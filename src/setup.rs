@@ -15,6 +15,7 @@ use axum::Form;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
+use serde::Deserialize;
 use sqlx::{Sqlite, Transaction};
 
 use crate::auth::{self, ADMIN_COOKIE, SESSION_TTL};
@@ -72,6 +73,11 @@ pub struct Draft {
     gluetun_url: String,
     gluetun_api_key: String,
     gluetun_result: String,
+    /// The Python config.py this draft was filled from: its lists are imported
+    /// when setup finishes.
+    python_src: Option<String>,
+    /// What the import took over (shown on step 1).
+    python_note: String,
     /// Highest step completed, so you can't skip the required ones.
     done: u8,
 }
@@ -118,6 +124,8 @@ impl Default for Draft {
             gluetun_url: String::new(),
             gluetun_api_key: String::new(),
             gluetun_result: String::new(),
+            python_src: None,
+            python_note: String::new(),
             done: 0,
         }
     }
@@ -203,6 +211,8 @@ impl Draft {
             gluetun_url: txt(s::GLUETUN_URL, ""),
             gluetun_api_key: secret(s::SECRET_GLUETUN_API_KEY).await,
             gluetun_result: String::new(),
+            python_src: None,
+            python_note: String::new(),
             done: LAST_STEP,
         })
     }
@@ -332,26 +342,42 @@ pub fn step_info(step: u8) -> StepInfo {
 fn fields(step: u8, d: &Draft, in_wizard: bool) -> Vec<Field> {
     let keep = "Already set. Leave empty to keep it.";
     match step {
-        1 => vec![
-            Field::password(
-                "admin_password",
-                "Admin password",
-                if d.admin_hash.is_some() { keep } else { "" },
-                "",
-            ),
-            Field::password("admin_password2", "Admin password (again)", "", ""),
-            Field::password(
-                "playlist_password",
-                "Playlist password (optional)",
-                if d.playlist_hash.is_some() {
-                    keep
-                } else {
-                    "IPTV players use this to download your sorted playlist."
-                },
-                "",
-            ),
-            Field::password("playlist_password2", "Playlist password (again)", "", ""),
-        ],
+        1 => {
+            let keep = if d.python_src.is_some() {
+                "Taken over from the Python version. Leave empty to keep it."
+            } else {
+                keep
+            };
+            let mut f = vec![
+                Field::password(
+                    "admin_password",
+                    "Admin password",
+                    if d.admin_hash.is_some() { keep } else { "" },
+                    "",
+                ),
+                Field::password("admin_password2", "Admin password (again)", "", ""),
+                Field::password(
+                    "playlist_password",
+                    "Playlist password (optional)",
+                    if d.playlist_hash.is_some() {
+                        keep
+                    } else {
+                        "IPTV players use this to download your sorted playlist."
+                    },
+                    "",
+                ),
+                Field::password("playlist_password2", "Playlist password (again)", "", ""),
+            ];
+            if in_wizard {
+                f.push(Field::checkbox(
+                "key_saved",
+                "I have stored M3USORT_KEY outside this server",
+                "In a password manager or similar. Without it, backups can't be restored if this server is lost.",
+                d.done >= 1,
+            ));
+            }
+            f
+        }
         2 => vec![
             Field::text(
                 "provider_server",
@@ -910,6 +936,8 @@ struct StartTpl {
     /// "14:32 (9 minutes left)"
     open_until: String,
     restore_url: &'static str,
+    /// Python import failed: shown on its card.
+    import_error: String,
 }
 
 #[derive(Template)]
@@ -1018,7 +1046,11 @@ fn step_page(step: u8, d: &Draft, error: String) -> Response {
         intro: info.intro,
         fields: fields(step, d, true),
         error,
-        success: String::new(),
+        success: if step == 1 {
+            d.python_note.clone()
+        } else {
+            String::new()
+        },
         action: format!("/setup/{step}"),
         back: if step > 1 {
             format!("/setup/{}", step - 1)
@@ -1064,6 +1096,7 @@ pub async fn start(State(st): State<AppState>) -> Response {
         page: Page::new("Setup"),
         open_until: open_until_text(&st),
         restore_url: "/setup/restore",
+        import_error: String::new(),
     })
 }
 
@@ -1185,6 +1218,15 @@ async fn submit_step1(
     if p1 != p2 {
         return step_page(1, &d, "The playlist passwords don't match.".into());
     }
+    if !form.contains_key("key_saved") {
+        return step_page(
+            1,
+            &d,
+            "Store M3USORT_KEY outside this server first (password manager or similar) and tick the box. \
+             It is the only way to restore a backup if this server is lost."
+                .into(),
+        );
+    }
     if a1.is_empty() && d.admin_hash.is_none() {
         return step_page(
             1,
@@ -1227,15 +1269,19 @@ fn yes(b: bool) -> &'static str {
 
 fn summary_rows(d: &Draft) -> Vec<(String, String)> {
     let on_off = |on: bool, text: String| if on { text } else { "Off".into() };
+    let pw = |h: &Option<String>| -> String {
+        if h.as_deref().is_some_and(auth::needs_rehash) {
+            "Same as in the Python version (converted to Argon2id at first use)".into()
+        } else {
+            "Set (stored as Argon2id hash)".into()
+        }
+    };
     vec![
-        (
-            "Admin password".into(),
-            "Set (stored as Argon2id hash)".into(),
-        ),
+        ("Admin password".into(), pw(&d.admin_hash)),
         (
             "Playlist password".into(),
             if d.playlist_hash.is_some() {
-                "Set (stored as Argon2id hash)".into()
+                pw(&d.playlist_hash)
             } else {
                 "Not set: playlist downloads are off".into()
             },
@@ -1363,6 +1409,12 @@ pub async fn finish(State(st): State<AppState>, headers: HeaderMap) -> Response 
     st.mark_setup_done();
     *st.draft.lock().expect("draft lock") = None;
     tracing::info!("setup finished");
+    if let Some(src) = &d.python_src {
+        match crate::pyimport::apply(&st.db, src).await {
+            Ok(m) => tracing::info!("imported from the Python config.py: {m}"),
+            Err(e) => tracing::warn!("importing the lists from the Python config.py failed: {e}"),
+        }
+    }
     spawn_account_check(&st);
 
     // Log the admin in straight away.
@@ -1473,6 +1525,188 @@ pub async fn admin_section_save(
             String::new(),
         ),
     }
+}
+
+#[derive(Deserialize)]
+pub struct PythonForm {
+    #[serde(default)]
+    config: String,
+    #[serde(default)]
+    secret_key: String,
+}
+
+/// Start the wizard from a Python config.py: every step is filled in and still
+/// tested as usual; the lists are imported at Finish. Reads only.
+pub async fn import_python(State(st): State<AppState>, Form(form): Form<PythonForm>) -> Response {
+    if st.is_setup_done() {
+        return Redirect::to("/").into_response();
+    }
+    let secret = form.secret_key.trim().to_string();
+    let src = form.config;
+    let result = tokio::task::spawn_blocking(move || draft_from_python(&src, &secret))
+        .await
+        .unwrap_or_else(|_| Err("Reading config.py failed.".into()));
+    let d = match result {
+        Ok(d) => d,
+        Err(e) => {
+            return render(StartTpl {
+                page: Page::new("Setup"),
+                open_until: open_until_text(&st),
+                restore_url: "/setup/restore",
+                import_error: e,
+            });
+        }
+    };
+    tracing::info!("setup: wizard filled from a Python config.py");
+    let token = auth::random_code(32);
+    *st.draft.lock().expect("draft lock") = Some((token.clone(), d));
+    let mut resp = Redirect::to("/setup/1").into_response();
+    resp.headers_mut().insert(
+        header::SET_COOKIE,
+        auth::set_cookie_header(SETUP_COOKIE, &token, std::time::Duration::from_secs(3600))
+            .parse()
+            .expect("valid header"),
+    );
+    resp
+}
+
+/// A wizard draft from the Python config.py. The SECRET_KEY decrypts the
+/// fields Python encrypted; without it those stay empty. A wrong key stops.
+fn draft_from_python(src: &str, secret: &str) -> Result<Draft, String> {
+    use crate::pymigrate::{
+        FernetError, fernet_decrypt, is_encrypted, is_werkzeug_hash, scalar, werkzeug_verify,
+    };
+    let lists = crate::pyimport::parse(src)
+        .map_err(|e| format!("This is not a readable config.py: {e}"))?;
+    if scalar(src, "url").is_none() && scalar(src, "movies_dir").is_none() {
+        return Err("This doesn't look like an M3Usort config.py (no url or movies_dir).".into());
+    }
+    let v = |k: &str| scalar(src, k).unwrap_or_default().trim().to_string();
+    let on = |k: &str| v(k) == "1";
+    let mut took = Vec::new();
+    let mut missing = Vec::new();
+    // Encrypted values: decrypt, or leave empty and say so.
+    let mut secret_used = false;
+    let mut dec = |k: &str, label: &str| -> Result<String, String> {
+        let raw = v(k);
+        if raw.is_empty() {
+            return Ok(String::new());
+        }
+        if !is_encrypted(&raw) {
+            return Ok(raw); // config.py from before Python encrypted it
+        }
+        if secret.is_empty() {
+            missing.push(label.to_string());
+            return Ok(String::new());
+        }
+        match fernet_decrypt(&raw, secret) {
+            Ok(p) => {
+                secret_used = true;
+                Ok(p)
+            }
+            Err(FernetError::WrongKey) => Err(
+                "The SECRET_KEY doesn't match this config.py. Use the SECRET_KEY from the .env of your Python install, or leave it empty to import without the encrypted settings."
+                    .into(),
+            ),
+            Err(FernetError::Malformed) => {
+                missing.push(format!("{label} (unreadable)"));
+                Ok(String::new())
+            }
+        }
+    };
+    let url = dec("url", "provider")?;
+    let jellyfin_key = dec("jellyfin_api_key", "Jellyfin API key")?;
+    let tmdb_key = dec("tmdb_api_key", "TMDB key")?;
+    let smb_password = dec("smb_password", "SMB password")?;
+
+    let mut d = Draft::default();
+    let set = |field: &mut String, value: String| {
+        if !value.is_empty() {
+            *field = value;
+        }
+    };
+    if !url.is_empty() {
+        match crate::pymigrate::split_provider_url(&url) {
+            Some((server, user, pass)) => {
+                d.provider_server = server;
+                d.provider_username = user;
+                d.provider_password = pass;
+                took.push("provider");
+            }
+            None => missing.push("provider (URL not understood)".into()),
+        }
+    }
+    // Passwords: Werkzeug hashes carry over, except Python's default "IPTV".
+    for (k, slot, label) in [
+        ("admin_password", &mut d.admin_hash, "admin password"),
+        (
+            "playlist_password",
+            &mut d.playlist_hash,
+            "playlist password",
+        ),
+    ] {
+        let h = v(k);
+        if is_werkzeug_hash(&h) {
+            if werkzeug_verify("IPTV", &h) {
+                missing.push(format!("{label} (still the default IPTV)"));
+            } else {
+                *slot = Some(h);
+                took.push(label);
+            }
+        }
+    }
+    set(&mut d.movies_dir, v("movies_dir"));
+    set(&mut d.series_dir, v("series_dir"));
+    d.jellyfin_enabled = on("jellyfin_enabled");
+    set(&mut d.jellyfin_url, v("jellyfin_url"));
+    set(&mut d.jellyfin_api_key, jellyfin_key);
+    set(&mut d.tmdb_api_key, tmdb_key);
+    set(&mut d.playlist_output, v("output"));
+    set(&mut d.playlist_refresh_hours, v("maxage_before_download"));
+    set(&mut d.custom_group_title, v("new_group_title"));
+    d.vod_scheduler_enabled = on("enable_scheduler");
+    set(&mut d.vod_scan_hours, v("scan_interval"));
+    d.overwrite_movies = on("overwrite_movies");
+    d.overwrite_series = on("overwrite_series");
+    d.match_type = if v("match_type") == "2" {
+        "fuzzy".into()
+    } else {
+        "string".into()
+    };
+    d.tmdb_enrich_enabled = on("tmdb_enrich_enabled");
+    set(&mut d.tmdb_enrich_time, v("tmdb_enrich_time"));
+    d.cast_enrich_enabled = on("cast_enrich_enabled");
+    set(&mut d.cast_enrich_time, v("cast_enrich_time"));
+    if scalar(src, "backup_scheduled").is_some() {
+        d.backup_enabled = on("backup_scheduled");
+    }
+    set(&mut d.backup_time, v("backup_time"));
+    set(&mut d.backup_keep, v("backup_keep"));
+    d.smb_enabled = on("smb_enabled");
+    set(&mut d.smb_host, v("smb_host"));
+    set(&mut d.smb_share, v("smb_share"));
+    set(&mut d.smb_path, v("smb_path"));
+    set(&mut d.smb_username, v("smb_username"));
+    set(&mut d.smb_password, smb_password);
+    took.push("folders, Jellyfin, TMDB, schedules and backups");
+    let n_lists = lists.groups.len()
+        + lists.custom.len()
+        + lists.wanted_movies.len()
+        + lists.wanted_series.len();
+    if n_lists > 0 {
+        took.push("lists (imported when you click Finish)");
+    }
+    let _ = secret_used;
+    let mut note = format!(
+        "Filled in from your Python config.py: {}. Each step is still tested; check the values as you go.",
+        took.join(", ")
+    );
+    if !missing.is_empty() {
+        note.push_str(&format!(" Not taken over: {}.", missing.join(", ")));
+    }
+    d.python_note = note;
+    d.python_src = Some(src.to_string());
+    Ok(d)
 }
 
 pub async fn hash_off_thread(pw: String) -> String {

@@ -41,8 +41,18 @@ pub fn hash_password(password: &str) -> String {
         .to_string()
 }
 
+/// Argon2 hashes, plus Werkzeug hashes imported from the Python version (see
+/// `needs_rehash`: those are replaced by Argon2 after the first correct use).
 pub fn verify_password(password: &str, phc: &str) -> bool {
+    if crate::pymigrate::is_werkzeug_hash(phc) {
+        return crate::pymigrate::werkzeug_verify(password, phc);
+    }
     hasher().verify_password(password.as_bytes(), phc).is_ok()
+}
+
+/// A hash from the Python version that should become Argon2.
+pub fn needs_rehash(hash: &str) -> bool {
+    crate::pymigrate::is_werkzeug_hash(hash)
 }
 
 /// Random human-friendly string (no 0/O/1/l/I), for setup codes and reset passwords.

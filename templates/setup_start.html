@@ -7,13 +7,44 @@
   <strong>Nothing is saved until you click Finish.</strong></p>
   <p class="help">For safety, setup is open until <strong>{{ open_until }}</strong>. Missed it? Restart the container and it opens again for 10 minutes.</p>
   <div class="actions">
-    <a class="btn secondary" href="#restore" onclick="document.getElementById('restore').hidden=false">Restore from backup</a>
+    <span style="display:flex;gap:.6rem;flex-wrap:wrap">
+      <a class="btn secondary" href="#restore" onclick="document.getElementById('restore').hidden=false">Restore from backup</a>
+      <a class="btn secondary" href="#python" onclick="document.getElementById('python').hidden=false">Coming from the Python version?</a>
+    </span>
     <a class="btn" href="/setup/1">New install →</a>
   </div>
+</div>
+<div class="card" id="python"{% if import_error.is_empty() %} hidden{% endif %}>
+  <h2 style="margin-top:0">Take over your Python M3Usort settings</h2>
+  <p>Pick the <code>config.py</code> of your Python install (in its data folder). The wizard is then filled in:
+  provider, passwords, folders, Jellyfin, TMDB, schedules, backups, and at Finish your groups, custom channels
+  and wanted lists. Every step is still tested. Your Python install is not changed.</p>
+  {% if !import_error.is_empty() %}<div class="msg err">{{ import_error }}</div>{% endif %}
+  <form method="post" action="/setup/import" id="pyform">
+    <label for="pyfile">config.py</label>
+    <input type="file" id="pyfile" accept=".py,text/plain" required>
+    <textarea name="config" id="pyconfig" hidden></textarea>
+    <label for="secret_key">SECRET_KEY from the Python <code>.env</code></label>
+    <input type="password" id="secret_key" name="secret_key" autocomplete="off">
+    <div class="help">Needed for the provider, Jellyfin, TMDB and SMB settings (Python encrypted those).
+    Leave empty to take over the rest and fill those in yourself. It is only used for this import, not stored.</div>
+    <div class="actions"><span></span><button class="btn" type="submit">Read config.py →</button></div>
+  </form>
 </div>
 <div class="card" id="restore" hidden>
   <h2 style="margin-top:0">Restore from a backup</h2>
   {% include "_restore.html" %}
 </div>
-<script>if (location.hash === '#restore') document.getElementById('restore').hidden = false;</script>
+<script>
+for (const id of ['restore', 'python']) if (location.hash === '#' + id) document.getElementById(id).hidden = false;
+// Read the chosen config.py in the browser and send its text with the form.
+document.getElementById('pyform').addEventListener('submit', async (ev) => {
+  const f = document.getElementById('pyfile').files[0];
+  if (!f) return;
+  ev.preventDefault();
+  if (f.size > 512 * 1024) { alert('That file is too big for a config.py.'); return; }
+  document.getElementById('pyconfig').value = await f.text();
+  ev.target.submit();
+});
+</script>
 {% endblock %}

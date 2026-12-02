@@ -4,19 +4,24 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+aes = "0.9.4"
 anyhow = "1.0.105"
 argon2 = "0.6.0"
 askama = "0.16.1"
 axum = "0.8.9"
 base64 = "0.23.1"
+cbc = "0.2.1"
 chacha20poly1305 = "0.11.0"
 flate2 = "1.1.11"
 getrandom = "0.4.3"
+hex = "0.4.3"
 hkdf = "0.13.0"
 hmac = "0.13.0"
 jiff = { version = "1.0.3", features = ["tzdb-bundle-always"] }
 log = "0.4.35"
+pbkdf2 = "0.13.0"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json"] }
+scrypt = "0.12.0"
 semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -34,4 +39,8 @@ url = "2.5.9"
 [profile.dev.package.argon2]
 opt-level = 3
 [profile.dev.package.blake2]
+opt-level = 3
+[profile.dev.package.scrypt]
+opt-level = 3
+[profile.dev.package.salsa20]
 opt-level = 3

@@ -2,6 +2,9 @@
 
 > **Work in progress.** A from-scratch rewrite in Rust. The Python version is on the
 > `main` branch.
+>
+> **Coming from the Python version?** Install this one next to it and take over your
+> settings in the setup wizard: [docs/MOVING-FROM-PYTHON.md](docs/MOVING-FROM-PYTHON.md).
 
 IPTV playlist manager and `.strm` builder for Jellyfin, on Rust + SQLite.
 

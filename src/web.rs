@@ -217,6 +217,7 @@ pub fn app_router(state: AppState) -> Router {
             post(setup::restore).layer(axum::extract::DefaultBodyLimit::max(RESTORE_MAX_BYTES)),
         )
         .route("/setup/summary", get(setup::summary))
+        .route("/setup/import", post(setup::import_python))
         .route("/setup/finish", post(setup::finish))
         .route(
             "/setup/{step}",
@@ -1115,9 +1116,7 @@ async fn m3u_download(
             .into_response();
     }
     let pw = q.password.unwrap_or_default();
-    let ok = tokio::task::spawn_blocking(move || auth::verify_password(&pw, &hash))
-        .await
-        .unwrap_or(false);
+    let ok = verify_and_upgrade(&st, s::PLAYLIST_PASSWORD_HASH, hash, pw).await;
     if !ok {
         st.limiter.fail(ip).await;
         tracing::warn!("wrong playlist password from {ip}");
@@ -1527,9 +1526,7 @@ async fn check_admin_password(
         .ok()
         .flatten()
         .unwrap_or_default();
-    let ok = tokio::task::spawn_blocking(move || auth::verify_password(&password, &hash))
-        .await
-        .unwrap_or(false);
+    let ok = verify_and_upgrade(st, s::ADMIN_PASSWORD_HASH, hash, password).await;
     if ok {
         st.limiter.reset(ip).await;
         Ok(())
@@ -1538,6 +1535,32 @@ async fn check_admin_password(
         tracing::warn!("wrong admin password from {ip}");
         Err("Wrong password.".into())
     }
+}
+
+/// Check a password off the async threads. A correct password with a hash
+/// imported from the Python version is stored again as Argon2.
+async fn verify_and_upgrade(
+    st: &AppState,
+    setting: &'static str,
+    hash: String,
+    password: String,
+) -> bool {
+    let rehash = auth::needs_rehash(&hash);
+    let (ok, new_hash) = tokio::task::spawn_blocking(move || {
+        let ok = auth::verify_password(&password, &hash);
+        (ok, (ok && rehash).then(|| auth::hash_password(&password)))
+    })
+    .await
+    .unwrap_or((false, None));
+    if let Some(h) = new_hash {
+        match s::set(&st.db, setting, &h).await {
+            Ok(()) => {
+                tracing::info!("{setting}: password from the Python version converted to Argon2")
+            }
+            Err(e) => tracing::warn!("{setting}: converting the Python password hash failed: {e}"),
+        }
+    }
+    ok
 }
 
 async fn login(
@@ -2006,6 +2029,8 @@ pub enum Blocked {
     KeyMissingForExistingDb,
     /// M3USORT_KEY does not match the key this database was set up with.
     KeyMismatch,
+    /// Started with the compose of the Python version.
+    PythonSetup,
 }
 
 pub fn blocked_router(reason: Blocked) -> Router {
@@ -2046,7 +2071,17 @@ A long random key like the one above is stronger; a short passphrase can be brut
             .to_string(),
         Blocked::KeyMismatch => r#"<h1>M3USORT_KEY does not match this database</h1>
 <p>The key in <code>.env</code> is not the key this database was set up with. Nothing was changed.</p>
-<p>Use the key from your password manager. If you just rotated the key, use the new key that <code>rotate-key</code> printed.</p>"#
+<p>Use the key from your password manager. If you just rotated the key, use the new key that <code>rotate-key</code> printed.</p>
+<p>Then recreate the container so it picks up the changed <code>.env</code>: <code>docker compose up -d</code> (or <em>Redeploy</em> in Arcane).
+A plain restart is not enough: environment variables are only read when the container is created.</p>"#
+            .to_string(),
+        Blocked::PythonSetup => r#"<h1>This is a Python M3Usort setup</h1>
+<p>This container was started with the settings of the <strong>Python</strong> M3Usort (its <code>config.py</code> is in
+<code>/data/M3Usort</code>), but with the image of the new Rust version. Nothing was changed.</p>
+<p><strong>Keep using the Python version:</strong> set the image back to <code>incmve/m3usort:alpha</code> and recreate the container.</p>
+<p><strong>Move to the new version:</strong> install it next to the Python one with its own compose and <code>.env</code>, then take over
+your settings in its setup wizard (“Coming from the Python version?”). See
+<a href="https://github.com/incmve/M3Usort/blob/rust/docs/MOVING-FROM-PYTHON.md">MOVING-FROM-PYTHON.md</a>.</p>"#
             .to_string(),
     };
     format!(
