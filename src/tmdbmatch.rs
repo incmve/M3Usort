@@ -34,6 +34,9 @@ pub struct Wanted {
     /// The year came from the title, not from the provider's date: it may be a
     /// season's year ("Temptation Island Benelux (2026)").
     pub year_from_title: bool,
+    /// The title with the "country code" kept, tried when the cleaned one isn't
+    /// found ("IT: Welcome to Derry": IT is also Italy's code).
+    pub prefixed: Option<String>,
 }
 
 impl Wanted {
@@ -44,6 +47,7 @@ impl Wanted {
             year: self.year.or(year),
             date: self.date,
             year_from_title: self.year_from_title || (self.year.is_none() && year.is_some()),
+            prefixed: None,
         }
     }
 }
@@ -76,6 +80,10 @@ pub enum Outcome {
 pub fn norm(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.replace('&', " and ").chars() {
+        // Grey's = Greys = Greyʻs (TMDB writes Hawaiʻi with an okina).
+        if matches!(c, '\'' | '’' | '‘' | 'ʻ' | 'ʼ' | '`' | '´') {
+            continue;
+        }
         if c.is_alphanumeric() {
             out.extend(c.to_lowercase());
         } else if !out.ends_with(' ') {
@@ -106,8 +114,15 @@ fn is_code(s: &str) -> bool {
 /// (only the codes above), a trailing "(2001)" / "[2001]" (returned as year),
 /// "(NL)"-style tags and quality tags ("4K", "HEVC", …).
 pub fn clean_title(name: &str) -> (String, Option<i16>) {
+    clean(name, true)
+}
+
+fn clean(name: &str, strip_prefix: bool) -> (String, Option<i16>) {
     let mut t = name.trim().to_string();
     for (open, close) in [("|", "|"), ("[", "]"), ("(", ")")] {
+        if !strip_prefix {
+            break;
+        }
         if let Some(rest) = t.strip_prefix(open)
             && let Some(end) = rest.find(close)
             && is_code(&rest[..end])
@@ -117,7 +132,8 @@ pub fn clean_title(name: &str) -> (String, Option<i16>) {
                 .to_string();
         }
     }
-    if let Some(pos) = t.find([':', '-', '|'])
+    if strip_prefix
+        && let Some(pos) = t.find([':', '-', '|'])
         && is_code(&t[..pos])
         && t[pos + 1..].starts_with(' ')
     {
@@ -188,6 +204,31 @@ pub fn variants(title: &str) -> Vec<(String, Option<i16>)> {
     out
 }
 
+/// Riskier forms, only tried with the provider's own year: each side of a
+/// colon ("Star Wars: Andor" → "Andor", "Mythic Quest: Raven's Banquet" →
+/// "Mythic Quest") and with or without a leading "The".
+pub fn year_variants(title: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |t: &str| {
+        let t = t.trim();
+        if norm(t).len() >= 3 && norm(t) != norm(title) && !out.iter().any(|o| norm(o) == norm(t)) {
+            out.push(t.to_string());
+        }
+    };
+    if let Some((a, b)) = title.split_once(':') {
+        push(a);
+        push(b);
+    }
+    match title
+        .strip_prefix("The ")
+        .or_else(|| title.strip_prefix("the "))
+    {
+        Some(rest) => push(rest),
+        None => push(&format!("The {title}")),
+    }
+    out
+}
+
 /// A provider date: 2001-10-16, 2001/10/16, 16-10-2001 or 16/10/2001 (also with a
 /// time after it). None when it isn't a full date.
 pub fn parse_date(s: &str) -> Option<Date> {
@@ -240,12 +281,14 @@ pub fn wanted(name: &str, release_date: Option<&str>) -> Option<Wanted> {
         .or_else(|| any_year(rd))
         .or(title_year);
     let provider_year = date.map(|d| d.year()).or_else(|| any_year(rd));
+    let prefixed = Some(clean(name, false).0).filter(|p| norm(p) != n);
     Some(Wanted {
         title,
         norm: n,
         year,
         date,
         year_from_title: provider_year.is_none() && year.is_some(),
+        prefixed,
     })
 }
 
@@ -368,10 +411,22 @@ pub async fn find_series(
     if first != Outcome::NotFound {
         return Ok(first);
     }
-    let forms: Vec<Wanted> = variants(&w.title)
-        .into_iter()
-        .map(|(t, y)| w.with_title(&t, y))
-        .collect();
+    let mut forms: Vec<Wanted> = Vec::new();
+    if let Some(p) = &w.prefixed {
+        forms.push(w.with_title(p, None));
+    }
+    forms.extend(
+        variants(&w.title)
+            .into_iter()
+            .map(|(t, y)| w.with_title(&t, y)),
+    );
+    if w.year.is_some() && !w.year_from_title {
+        forms.extend(
+            year_variants(&w.title)
+                .into_iter()
+                .map(|t| w.with_title(&t, None)),
+        );
+    }
     for f in &forms {
         let o = find_once(client, base, key, f, title_only).await?;
         if o != Outcome::NotFound {
@@ -696,7 +751,25 @@ mod tests {
         assert_eq!(clean_title("010: De Mensen").0, "010: De Mensen");
         assert_eq!(clean_title("YOU - 2018").0, "YOU - 2018");
         assert_eq!(clean_title("ENG - Industry").0, "Industry");
-        assert_eq!(norm("Grey's Anatomy"), "grey s anatomy");
+        assert_eq!(norm("Grey's Anatomy"), "greys anatomy");
+        assert_eq!(norm("NCIS: Hawai'i"), norm("NCIS: Hawaiʻi"));
+        assert_eq!(
+            wanted("IT: Welcome to Derry", Some("2025"))
+                .unwrap()
+                .prefixed
+                .as_deref(),
+            Some("IT: Welcome to Derry")
+        );
+        assert_eq!(wanted("Smallville", None).unwrap().prefixed, None);
+        assert_eq!(
+            year_variants("Star Wars: Andor"),
+            vec!["Star Wars", "Andor", "The Star Wars: Andor"]
+        );
+        assert_eq!(
+            year_variants("Emperor of Ocean Park"),
+            vec!["The Emperor of Ocean Park"]
+        );
+        assert_eq!(year_variants("The Morning Show"), vec!["Morning Show"]);
         assert_eq!(norm("Law & Order"), "law and order");
     }
 
