@@ -47,13 +47,20 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      release: ${{ steps.tags.outputs.release }}
     steps:
       - uses: actions/checkout@v7
       - name: Image tags
         id: tags
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           # Every tag goes to Docker Hub and to GitHub's registry (ghcr.io).
           # Git tag v1.2.3 -> image tags latest and 1.2.3.
+          # Push to main with a version in Cargo.toml that has no release yet
+          # -> latest and 1.2.3, and the release job makes v1.2.3.
+          V=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             V="${GITHUB_REF_NAME#v}"
             if [[ "$V" == *-* ]]; then
@@ -63,6 +70,10 @@ jobs:
             fi
           elif [[ "$GITHUB_REF" == refs/heads/beta ]]; then
             NAMES="beta"                          # test builds, never "latest"
+          elif [[ "$GITHUB_REF" == refs/heads/main && "$V" != *-* ]] \
+               && ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$V" >/dev/null 2>&1; then
+            NAMES="latest $V"                     # new version on main: release it
+            echo "release=v$V" >> "$GITHUB_OUTPUT"
           else
             NAMES="latest"
           fi
@@ -90,9 +101,12 @@ jobs:
           tags: ${{ steps.tags.outputs.tags }}
           build-args: M3USORT_GIT_SHA=${{ github.sha }}
 
+  # A release for a pushed tag v1.2.3, or for a new version pushed to main.
+  # (A tag made here with the built-in token starts no new build: GitHub's rule
+  # against loops. That's why the build above already pushed the 1.2.3 image.)
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || needs.build.outputs.release != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -101,17 +115,26 @@ jobs:
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.release || github.ref_name }}
         run: |
+          V="${TAG#v}"
           # v1.1.0-beta.1 -> pre-release; otherwise the repo's latest release
-          if [[ "${GITHUB_REF_NAME#v}" == *-* ]]; then
+          if [[ "$V" == *-* ]]; then
             FLAGS="--prerelease --latest=false"
           else
             FLAGS="--latest"
           fi
-          # Made the tag via GitHub's "Draft a new release"? Then the release exists.
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            echo "Release $GITHUB_REF_NAME already exists"
+          # Release text: this version's section of CHANGELOG.md, else GitHub's own list.
+          awk -v v="$V" '$0 == "## " v {on=1; next} /^## /{on=0} on' CHANGELOG.md > notes.md
+          if grep -q '[^[:space:]]' notes.md; then
+            NOTES=(--notes-file notes.md)
           else
-            gh release create "$GITHUB_REF_NAME" --title "M3Usort ${GITHUB_REF_NAME#v}" \
-              --generate-notes $FLAGS
+            NOTES=(--generate-notes)
+          fi
+          # Made the tag via GitHub's "Draft a new release"? Then the release exists.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists"
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "M3Usort $V" \
+              "${NOTES[@]}" $FLAGS
           fi

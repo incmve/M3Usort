@@ -31,17 +31,23 @@ The Python tags `alpha` and `beta` are no longer built.
 Versions start at **3.0.0** (the Python version ended at 2.0.6; old Python image
 tags like `1.0.0` stay on Docker Hub).
 
-1. Bump `version` in `Cargo.toml` (run `cargo build` once so `Cargo.lock` follows).
-2. Commit and push to `main`.
-3. Tag, either:
-   - on your PC: `git tag v3.0.0 && git push origin v3.0.0`, or
-   - on GitHub: Releases → *Draft a new release* → *Choose a tag* → type `v3.0.0` →
-     *Create new tag on publish* → target `main` → *Publish release*.
-4. CI then:
+Releases are automatic:
+
+1. Bump `version` in `Cargo.toml` (run `cargo build` once so `Cargo.lock` follows)
+   and add a `## X.Y.Z` section to `CHANGELOG.md`.
+2. Merge or push to `main`.
+3. CI sees there is no release `vX.Y.Z` yet and:
    - runs tests and clippy,
-   - **fails if the tag doesn't match `Cargo.toml`**,
-   - builds and pushes `latest` and `3.0.0` (Docker Hub and ghcr.io),
-   - creates a GitHub release with generated notes, marked as the repo's latest.
+   - builds and pushes `latest` and `X.Y.Z` (Docker Hub and ghcr.io),
+   - creates tag `vX.Y.Z` and a GitHub release with that CHANGELOG section as
+     its text (GitHub's own list if the section is missing).
+
+A push to `main` without a version bump only updates `latest`: no release, no
+update notice.
+
+By hand still works: push a tag `vX.Y.Z`, or GitHub → Releases → *Draft a new
+release* (tag `vX.Y.Z`, target `main`). CI then **fails if the tag doesn't match
+`Cargo.toml`**.
 
 A tag with a suffix (`v3.1.0-beta.1`) becomes a pre-release, and only gets its
 own image tag (`3.1.0-beta.1`).
@@ -54,7 +60,7 @@ The old image tag `rust` is no longer published.
   this repo's releases and picks the highest `vX.Y.Z` tag. Other tags are ignored.
 - Pre-releases only count if you are running a pre-release yourself.
 - If the newest release is higher than the running version, the UI shows a banner
-  with a link to the release notes.
+  on the Dashboard (for everyone) with a link to the changelog.
 - It **only reports**. Updating is your choice: pull the new image in Arcane, or
   pin `X.Y.Z` in compose.
 - Unauthenticated GitHub API calls are limited to 60 per hour per IP; two calls a
