@@ -4,39 +4,52 @@
 {% block content %}
 <h1>Admin</h1>
 {% include "_adminnav.html" %}
+<div class="filters">
+  <a class="btn froot{% if root != "movies" %} secondary{% endif %}" href="/admin/files?root=movies">Movies</a>
+  <a class="btn froot{% if root != "series" %} secondary{% endif %}" href="/admin/files?root=series">Series</a>
+  <form method="get" action="/admin/files" id="fsearch" style="flex:1 1 14rem;display:flex">
+    <input type="search" id="ff" name="q" value="{{ q }}" placeholder="Search movies and series…" autocomplete="off"{% if !q.is_empty() %} data-autofocus{% endif %}>
+  </form>
+</div>
+<div id="fres">
 {% if !message.is_empty() %}<div class="msg ok">{{ message }}</div>{% endif %}
 {% if !error.is_empty() %}<div class="msg err">{{ error }}</div>{% endif %}
-<div class="filters">
-  <a class="btn{% if root != "movies" %} secondary{% endif %}" href="/admin/files?root=movies">Movies</a>
-  <a class="btn{% if root != "series" %} secondary{% endif %}" href="/admin/files?root=series">Series</a>
-  <input type="search" id="ff" placeholder="Filter {{ entries.len() }} item(s)…" style="flex:1 1 14rem;width:auto">
-</div>
-<p class="help"><a href="/admin/files?root={{ root }}">{{ root_dir }}</a>{% for (label, link) in crumbs %} / <a href="{{ link }}">{{ label }}</a>{% endfor %}</p>
-{% if !root_dir.is_empty() %}
-<form method="post" action="/admin/files/delete" id="fform">
-  <input type="hidden" name="root" value="{{ root }}">
-  <input type="hidden" name="path" value="{{ path }}">
+{% for g in groups %}
+{% if g.label.is_empty() %}
+<p class="help"><a href="{{ g.root_link }}">{{ g.root_dir }}</a>{% for (label, link) in g.crumbs %} / <a href="{{ link }}">{{ label }}</a>{% endfor %}</p>
+{% else %}
+<h2 class="fgroup">{{ g.label }} <span class="help">{{ g.entries.len() }} found in <a href="{{ g.root_link }}">{{ g.root_dir }}</a></span></h2>
+{% endif %}
+<form method="post" action="/admin/files/delete" class="fform">
+  <input type="hidden" name="root" value="{{ g.root }}">
+  <input type="hidden" name="path" value="{{ g.path }}">
+  <input type="hidden" name="q" value="{{ q }}">
   <div class="card" style="padding:0">
   <table class="files">
-    <tr><th style="width:2rem"><input type="checkbox" id="fall" title="Select all shown"></th><th>Name</th><th>Content</th><th>Size</th><th>Modified</th></tr>
-    {% if !path.is_empty() %}<tr><td></td><td colspan="4"><a href="{{ up_link }}">⬑ Up</a></td></tr>{% endif %}
-    {% for e in entries %}
+    <tr><th style="width:2rem"><input type="checkbox" class="fall" title="Select all shown"></th><th>Name</th><th>Content</th><th>Size</th><th>Modified</th></tr>
+    {% if !g.path.is_empty() %}<tr><td></td><td colspan="4"><a href="{{ g.up_link }}">⬑ Up</a></td></tr>{% endif %}
+    {% for e in g.entries %}
     <tr class="fr" data-name="{{ e.name.to_lowercase() }}">
       <td>{% if e.deletable %}<input type="checkbox" name="name" value="{{ e.name }}">{% else %}<span title="Holds real video files; not deleted from here">🔒</span>{% endif %}</td>
-      <td>{% if e.is_dir %}📁 <a href="{{ self_link }}{{ e.name|urlencode }}">{{ e.name }}</a>{% else %}{{ e.name }}{% endif %}{% if e.in_library %} <span class="badge on" title="In M3Usort's library">library</span>{% endif %}</td>
+      <td>{% if e.is_dir %}📁 <a href="{{ g.self_link }}{{ e.name|urlencode }}">{{ e.name }}</a>{% else %}{{ e.name }}{% endif %}{% if e.in_library %} <span class="badge on" title="In M3Usort's library">library</span>{% endif %}</td>
       <td><span class="badge k-{{ e.kind }}">{% if e.kind == "strm" %}.strm{% else if e.kind == "video" %}video{% else if e.kind == "mixed" %}.strm + video{% else if e.kind == "empty" %}empty{% else %}other{% endif %}</span> <span class="help">{{ e.detail }}</span></td>
       <td class="help">{{ e.size }}</td>
       <td class="help">{{ e.modified }}</td>
     </tr>
     {% endfor %}
-    {% if entries.is_empty() %}<tr><td></td><td colspan="4" class="help">Empty folder.</td></tr>{% endif %}
+    {% if g.entries.is_empty() %}<tr><td></td><td colspan="4" class="help">{% if g.label.is_empty() %}Empty folder.{% else %}Nothing found.{% endif %}</td></tr>{% endif %}
   </table>
   </div>
-  <div class="actions"><span class="help"><span id="fsel">0</span> selected. Folders with real video files (🔒) and video files are never deleted here.</span>
-    <button class="btn danger" type="submit" id="fdel" disabled>Delete selected</button></div>
+  {% if !g.entries.is_empty() %}
+  <div class="actions"><span class="help"><span class="fsel">0</span> selected. Folders with real video files (🔒) and video files are never deleted here.</span>
+    <button class="btn danger fdel" type="submit" disabled>Delete selected</button></div>
+  {% endif %}
 </form>
-{% endif %}
+{% endfor %}
+</div>
 <style>
+h2.fgroup{font-size:1.1rem;margin:1.2rem 0 .5rem}h2.fgroup .help{font-weight:400;margin-left:.4rem}
+#ff{width:100%}
 table.files th{text-align:left;color:var(--muted);font-weight:500;font-size:.85rem}
 table.files td,table.files th{padding:.4rem .6rem;word-break:normal}
 table.files td:first-child,table.files th:first-child{width:2rem;color:inherit}
@@ -48,20 +61,48 @@ table.files td:nth-child(4),table.files td:nth-child(5){white-space:nowrap}
 </style>
 <script>
 (function () {
-  const form = document.getElementById('fform'); if (!form) return;
-  const rows = [...form.querySelectorAll('tr.fr')];
-  const boxes = () => [...form.querySelectorAll('input[name=name]')];
-  const sel = document.getElementById('fsel'), del = document.getElementById('fdel'), all = document.getElementById('fall');
-  function update() { const n = boxes().filter(b => b.checked).length; sel.textContent = n; del.disabled = n === 0; }
-  form.addEventListener('change', update);
-  all.addEventListener('change', () => { boxes().forEach(b => { if (b.closest('tr').style.display !== 'none') b.checked = all.checked; }); update(); });
-  document.getElementById('ff').addEventListener('input', (ev) => {
-    const q = ev.target.value.toLowerCase();
-    rows.forEach(r => { r.style.display = r.dataset.name.includes(q) ? '' : 'none'; });
+  const res = document.getElementById('fres'), input = document.getElementById('ff');
+  const browse = location.search.includes('q=') ? '/admin/files' : location.pathname + location.search;
+  const boxes = (f) => [...f.querySelectorAll('input[name=name]')];
+  function update(f) {
+    const n = boxes(f).filter(b => b.checked).length;
+    f.querySelector('.fsel').textContent = n; f.querySelector('.fdel').disabled = n === 0;
+  }
+  res.addEventListener('change', (ev) => {
+    const f = ev.target.closest('form.fform'); if (!f || !f.querySelector('.fsel')) return;
+    if (ev.target.classList.contains('fall')) boxes(f).forEach(b => { b.checked = ev.target.checked; });
+    update(f);
   });
-  form.addEventListener('submit', (ev) => {
-    const n = boxes().filter(b => b.checked).length;
+  res.addEventListener('submit', (ev) => {
+    const n = boxes(ev.target).filter(b => b.checked).length;
     if (!confirm('Delete ' + n + ' item(s)? Deleted title folders are also taken off M3Usort\'s library list.')) ev.preventDefault();
+  });
+  // Search as you type across movies and series (2+ letters). Only the results are
+  // swapped, so the field keeps focus and the phone keyboard stays open.
+  let timer, seq = 0;
+  async function load(url) {
+    const my = ++seq;
+    try {
+      const html = await (await fetch(url, {headers: {'Accept': 'text/html'}})).text();
+      if (my !== seq) return;
+      const fresh = new DOMParser().parseFromString(html, 'text/html').getElementById('fres');
+      if (fresh) res.innerHTML = fresh.innerHTML;
+    } catch (e) { /* keep what is shown */ }
+  }
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const q = input.value.trim();
+      if (q.length >= 2) {
+        const url = '/admin/files?q=' + encodeURIComponent(q);
+        history.replaceState(null, '', url); load(url);
+        document.querySelectorAll('.froot').forEach(a => a.classList.add('secondary'));
+      } else if (q.length === 0) {
+        history.replaceState(null, '', browse); load(browse);
+        const r = new URLSearchParams(browse.split('?')[1] || '').get('root') || 'movies';
+        document.querySelectorAll('.froot').forEach(a => a.classList.toggle('secondary', !a.href.endsWith('root=' + r)));
+      }
+    }, 250);
   });
 })();
 </script>

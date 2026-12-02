@@ -236,6 +236,8 @@ pub struct Field {
     pub kind: Kind,
     pub value: String,
     pub checked: bool,
+    /// A secret is stored: the field stays empty (never sent to the browser) and shows dots.
+    pub stored: bool,
 }
 
 impl Field {
@@ -247,6 +249,7 @@ impl Field {
             kind,
             value: value.into(),
             checked: false,
+            stored: false,
         }
     }
     fn text(name: &'static str, label: &'static str, help: &str, value: &str) -> Self {
@@ -254,6 +257,13 @@ impl Field {
     }
     fn password(name: &'static str, label: &'static str, help: &str, value: &str) -> Self {
         Self::new(name, label, help, Kind::Password, value)
+    }
+    /// A secret that is already stored: shown as dots, empty input keeps it.
+    fn stored(name: &'static str, label: &'static str, help: &str) -> Self {
+        Self {
+            stored: true,
+            ..Self::new(name, label, help, Kind::Password, "")
+        }
     }
     fn number(name: &'static str, label: &'static str, value: &str, min: u32, max: u32) -> Self {
         Self::new(name, label, "", Kind::Number { min, max }, value)
@@ -316,7 +326,7 @@ pub fn step_info(step: u8) -> StepInfo {
         },
         4 => StepInfo {
             title: "Jellyfin (optional)",
-            intro: "Used to refresh the library after new files and to show what is already in Jellyfin.",
+            intro: "Used to refresh the library after new files and to show what is already in Jellyfin. Leave the URL empty to not use Jellyfin.",
         },
         5 => StepInfo {
             title: "TMDB (optional)",
@@ -388,11 +398,10 @@ fn fields(step: u8, d: &Draft, in_wizard: bool) -> Vec<Field> {
             ),
             Field::text("provider_username", "Username", "", &d.provider_username),
             if !in_wizard && !d.provider_password.is_empty() {
-                Field::password(
+                Field::stored(
                     "provider_password",
                     "Password",
-                    "Set. Leave empty to keep it (it is tested again).",
-                    "",
+                    "Stored. Leave it as is to keep it, type to replace it (it is tested again).",
                 )
             } else {
                 Field::password("provider_password", "Password", "", &d.provider_password)
@@ -427,19 +436,17 @@ fn fields(step: u8, d: &Draft, in_wizard: bool) -> Vec<Field> {
             ]
         }
         4 => vec![
-            Field::checkbox("jellyfin_enabled", "Use Jellyfin", "", d.jellyfin_enabled),
             Field::text(
                 "jellyfin_url",
                 "Jellyfin URL",
-                "e.g. http://192.168.1.10:8096",
+                "e.g. http://192.168.1.10:8096. Empty: Jellyfin is not used.",
                 &d.jellyfin_url,
             ),
             if !in_wizard && !d.jellyfin_api_key.is_empty() {
-                Field::password(
+                Field::stored(
                     "jellyfin_api_key",
                     "Jellyfin API key",
-                    "Set. Leave empty to keep it. Untick \"Use Jellyfin\" to remove it.",
-                    "",
+                    "Stored. Leave it as is to keep it, type to replace it. Empty the URL to stop using Jellyfin (removes the key).",
                 )
             } else {
                 Field::password(
@@ -451,11 +458,10 @@ fn fields(step: u8, d: &Draft, in_wizard: bool) -> Vec<Field> {
             },
         ],
         5 if !in_wizard && !d.tmdb_api_key.is_empty() => vec![
-            Field::password(
+            Field::stored(
                 "tmdb_api_key",
                 "TMDB API key",
-                "Set. Leave empty to keep it (it is tested again).",
-                "",
+                "Stored. Leave it as is to keep it, type to replace it (it is tested again).",
             ),
             Field::checkbox("tmdb_remove", "Remove the TMDB key", "", false),
         ],
@@ -552,16 +558,10 @@ fn fields(step: u8, d: &Draft, in_wizard: bool) -> Vec<Field> {
             ),
             Field::time("backup_time", "Backup time", &d.backup_time),
             Field::number("backup_keep", "Keep backups", &d.backup_keep, 1, 365),
-            Field::checkbox(
-                "smb_enabled",
-                "Also copy to an SMB share",
-                "After every backup, with the same number kept there",
-                d.smb_enabled,
-            ),
             Field::text(
                 "smb_host",
-                "SMB host",
-                "Name or IP of the NAS, e.g. 192.168.0.20 (port 445; add :port for another)",
+                "SMB host (optional)",
+                "Also copy every backup to a NAS, with the same number kept there. Name or IP, e.g. 192.168.0.20 (port 445; add :port for another). Empty: no SMB copy.",
                 &d.smb_host,
             ),
             Field::text("smb_share", "SMB share", "e.g. backups", &d.smb_share),
@@ -573,11 +573,10 @@ fn fields(step: u8, d: &Draft, in_wizard: bool) -> Vec<Field> {
             ),
             Field::text("smb_username", "SMB username", "", &d.smb_username),
             if !in_wizard && !d.smb_password.is_empty() {
-                Field::password(
+                Field::stored(
                     "smb_password",
                     "SMB password",
-                    "Set. Leave empty to keep it. Untick the SMB copy to remove it.",
-                    "",
+                    "Stored. Leave it as is to keep it, type to replace it. Empty the host to stop the SMB copy (removes the password).",
                 )
             } else {
                 Field::password("smb_password", "SMB password", "", &d.smb_password)
@@ -591,11 +590,10 @@ fn fields(step: u8, d: &Draft, in_wizard: bool) -> Vec<Field> {
                 &d.gluetun_url,
             ),
             if !in_wizard && !d.gluetun_api_key.is_empty() {
-                Field::password(
+                Field::stored(
                     "gluetun_api_key",
                     "API key (optional)",
-                    "Set. Leave empty to keep it. Empty the URL to remove it.",
-                    "",
+                    "Stored. Leave it as is to keep it, type to replace it. Empty the URL to remove it.",
                 )
             } else {
                 Field::password(
@@ -666,19 +664,21 @@ pub async fn apply_step(
             Ok(())
         }
         4 => {
-            d.jellyfin_enabled = on("jellyfin_enabled");
+            // Used when a URL is filled in; no separate on/off box to forget.
             d.jellyfin_url = f("jellyfin_url").trim_end_matches('/').to_string();
+            d.jellyfin_enabled = !d.jellyfin_url.is_empty();
             let new = f("jellyfin_api_key");
             if !(keep_secrets && new.is_empty()) {
                 d.jellyfin_api_key = new;
             }
             if !d.jellyfin_enabled {
-                d.jellyfin_result = "Not used".into();
+                d.jellyfin_api_key.clear();
+                d.jellyfin_result = "Jellyfin is not used (no URL).".into();
                 return Ok(());
             }
-            if d.jellyfin_url.is_empty() || d.jellyfin_api_key.is_empty() {
+            if d.jellyfin_api_key.is_empty() {
                 return Err(
-                    "Fill in the Jellyfin URL and API key, or untick \"Use Jellyfin\".".into(),
+                    "Fill in the Jellyfin API key (Jellyfin → Dashboard → API Keys), or empty the URL to not use Jellyfin.".into(),
                 );
             }
             d.jellyfin_result =
@@ -722,8 +722,8 @@ pub async fn apply_step(
             d.backup_enabled = on("backup_enabled");
             d.backup_time = f("backup_time");
             d.backup_keep = f("backup_keep");
-            d.smb_enabled = on("smb_enabled");
             d.smb_host = f("smb_host");
+            d.smb_enabled = !d.smb_host.is_empty();
             d.smb_share = f("smb_share");
             d.smb_path = f("smb_path");
             d.smb_username = f("smb_username");
@@ -743,11 +743,12 @@ pub async fn apply_step(
                 return Err("Keep backups must be a number from 1 to 365.".into());
             }
             if !d.smb_enabled {
-                d.smb_result = "Not used".into();
+                d.smb_password.clear();
+                d.smb_result = "No SMB copy (no host).".into();
                 return Ok(());
             }
-            if d.smb_host.is_empty() || d.smb_share.is_empty() {
-                return Err("Fill in the SMB host and share, or untick the SMB copy.".into());
+            if d.smb_share.is_empty() {
+                return Err("Fill in the SMB share, or empty the host for no SMB copy.".into());
             }
             d.smb_result = crate::backup::smb_test(&crate::backup::smb_config(
                 &d.smb_host,
@@ -1485,6 +1486,15 @@ pub async fn admin_section_save(
         }
     };
     if let Err(e) = apply_step(&st, step, &mut d, &form, true).await {
+        // Nothing was saved: secret fields show what is really stored (dots or empty),
+        // not a typed value that failed its test.
+        if let Ok(stored) = Draft::load(&st).await {
+            d.provider_password = stored.provider_password;
+            d.jellyfin_api_key = stored.jellyfin_api_key;
+            d.tmdb_api_key = stored.tmdb_api_key;
+            d.smb_password = stored.smb_password;
+            d.gluetun_api_key = stored.gluetun_api_key;
+        }
         return section_page(step, &d, e, String::new());
     }
     let saved = async {
@@ -1516,7 +1526,9 @@ pub async fn admin_section_save(
             } else {
                 format!("Saved. {result}")
             };
-            section_page(step, &d, String::new(), msg)
+            // Show what is stored now (a removed key must not look "set").
+            let stored = Draft::load(&st).await.unwrap_or(d);
+            section_page(step, &stored, String::new(), msg)
         }
         Err(e) => section_page(
             step,

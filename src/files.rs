@@ -168,10 +168,22 @@ fn mtime(meta: &std::fs::Metadata) -> String {
 }
 
 /// List a folder. `library` holds the folder names of M3Usort's library (top level only).
+#[cfg(test)]
 pub fn list(
     base: &Path,
     rel: &Path,
     library: &std::collections::HashSet<String>,
+) -> Result<Vec<Entry>, String> {
+    list_matching(base, rel, library, "")
+}
+
+/// Like `list`, but only names containing `needle` (lowercase; empty = all).
+/// Names are filtered before a folder is scanned, so a search stays quick.
+pub fn list_matching(
+    base: &Path,
+    rel: &Path,
+    library: &std::collections::HashSet<String>,
+    needle: &str,
 ) -> Result<Vec<Entry>, String> {
     let dir = if rel.as_os_str().is_empty() {
         base.canonicalize()
@@ -188,6 +200,9 @@ pub fn list(
     for e in std::fs::read_dir(&dir).map_err(|e| e.to_string())? {
         let Ok(e) = e else { continue };
         let name = e.file_name().to_string_lossy().to_string();
+        if !needle.is_empty() && !name.to_lowercase().contains(needle) {
+            continue;
+        }
         let Ok(meta) = e.metadata() else { continue };
         let ft = e.file_type().map_err(|e| e.to_string())?;
         if ft.is_dir() {

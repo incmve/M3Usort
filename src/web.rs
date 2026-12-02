@@ -2355,8 +2355,19 @@ struct FilesTpl {
     tab: &'static str,
     message: String,
     error: String,
+    /// "movies" or "series" while browsing; "" while searching.
     root: &'static str,
+    q: String,
+    groups: Vec<FileGroup>,
+}
+
+/// One table on the files page: a folder being browsed, or one root's search hits.
+struct FileGroup {
+    root: &'static str,
+    /// Heading while searching ("Movies"); empty while browsing.
+    label: &'static str,
     root_dir: String,
+    root_link: String,
     path: String,
     crumbs: Vec<(String, String)>,
     up_link: String,
@@ -2368,6 +2379,7 @@ struct FilesTpl {
 struct FilesQuery {
     root: Option<String>,
     path: Option<String>,
+    q: Option<String>,
     msg: Option<String>,
     err: Option<String>,
 }
@@ -2382,50 +2394,40 @@ fn files_link(root: &str, path: &str) -> String {
     )
 }
 
-async fn files_page(State(st): State<AppState>, Query(q): Query<FilesQuery>) -> Response {
-    use crate::files::{Root, clean_rel, list, root_dir};
-    let root = q
-        .root
-        .as_deref()
-        .and_then(Root::parse)
-        .unwrap_or(Root::Movies);
-    let rel = q.path.as_deref().and_then(clean_rel).unwrap_or_default();
+/// Shortest search text; one letter would list nearly everything.
+const FILES_SEARCH_MIN: usize = 2;
+
+/// List one folder of a root, or (with `needle`) the matching items in its top folder.
+async fn files_group(
+    st: &AppState,
+    root: crate::files::Root,
+    rel: std::path::PathBuf,
+    needle: &str,
+) -> Result<FileGroup, String> {
+    use crate::files::{Root, list_matching, root_dir};
+    let (label, table) = if root == Root::Movies {
+        ("Movies", "library_movies")
+    } else {
+        ("Series", "library_series")
+    };
+    let Some(base) = root_dir(st, root).await else {
+        return Err(format!(
+            "No {} folder set (Admin → Settings → Folders).",
+            label.to_lowercase()
+        ));
+    };
+    let lib: std::collections::HashSet<String> =
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT folder FROM {table}")))
+            .fetch_all(&st.db)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+    let (b, r, n) = (base.clone(), rel.clone(), needle.to_string());
+    let entries = tokio::task::spawn_blocking(move || list_matching(&b, &r, &lib, &n))
+        .await
+        .map_err(|e| e.to_string())??;
     let path = rel.to_string_lossy().to_string();
-    let mut error = q.err.unwrap_or_default();
-    let mut entries = Vec::new();
-    let base = root_dir(&st, root).await;
-    match &base {
-        None => {
-            error = format!(
-                "No {} folder set (Admin → Settings → Folders).",
-                if root == Root::Movies {
-                    "movies"
-                } else {
-                    "series"
-                }
-            )
-        }
-        Some(base) => {
-            let table = if root == Root::Movies {
-                "library_movies"
-            } else {
-                "library_series"
-            };
-            let lib: std::collections::HashSet<String> =
-                sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT folder FROM {table}")))
-                    .fetch_all(&st.db)
-                    .await
-                    .unwrap_or_default()
-                    .into_iter()
-                    .collect();
-            let (b, r) = (base.clone(), rel.clone());
-            match tokio::task::spawn_blocking(move || list(&b, &r, &lib)).await {
-                Ok(Ok(e)) => entries = e,
-                Ok(Err(e)) => error = e,
-                Err(e) => error = e.to_string(),
-            }
-        }
-    }
     let mut crumbs = Vec::new();
     let mut acc = std::path::PathBuf::new();
     for c in rel.components() {
@@ -2444,13 +2446,11 @@ async fn files_page(State(st): State<AppState>, Query(q): Query<FilesQuery>) -> 
     } else {
         format!("{path}/")
     };
-    render(FilesTpl {
-        page: Page::admin("Files"),
-        tab: "files",
-        message: q.msg.unwrap_or_default(),
-        error,
+    Ok(FileGroup {
         root: root.as_str(),
-        root_dir: base.map(|b| b.display().to_string()).unwrap_or_default(),
+        label: if needle.is_empty() { "" } else { label },
+        root_dir: base.display().to_string(),
+        root_link: files_link(root.as_str(), ""),
         crumbs,
         up_link: files_link(root.as_str(), &up),
         self_link: format!(
@@ -2463,16 +2463,61 @@ async fn files_page(State(st): State<AppState>, Query(q): Query<FilesQuery>) -> 
     })
 }
 
+async fn files_page(State(st): State<AppState>, Query(q): Query<FilesQuery>) -> Response {
+    use crate::files::{Root, clean_rel};
+    let search = q.q.as_deref().unwrap_or("").trim().to_lowercase();
+    let mut errors: Vec<String> = q.err.into_iter().filter(|e| !e.is_empty()).collect();
+    let mut groups = Vec::new();
+    let mut root = "";
+    if search.chars().count() >= FILES_SEARCH_MIN {
+        // Search the top folders of both roots: movie or show doesn't matter.
+        for r in [Root::Movies, Root::Series] {
+            if crate::files::root_dir(&st, r).await.is_none() {
+                continue; // a root that isn't set up has nothing to find
+            }
+            match files_group(&st, r, std::path::PathBuf::new(), &search).await {
+                Ok(g) => groups.push(g),
+                Err(e) => errors.push(e),
+            }
+        }
+    } else {
+        let r = q
+            .root
+            .as_deref()
+            .and_then(Root::parse)
+            .unwrap_or(Root::Movies);
+        root = r.as_str();
+        let rel = q.path.as_deref().and_then(clean_rel).unwrap_or_default();
+        match files_group(&st, r, rel, "").await {
+            Ok(g) => groups.push(g),
+            Err(e) => errors.push(e),
+        }
+    }
+    render(FilesTpl {
+        page: Page::admin("Files"),
+        tab: "files",
+        message: q.msg.unwrap_or_default(),
+        error: errors.join(" "),
+        root,
+        q: q.q.unwrap_or_default().trim().to_string(),
+        groups,
+    })
+}
+
 async fn files_delete(State(st): State<AppState>, body: String) -> Response {
     use crate::files::{Root, clean_rel, delete, root_dir};
     let root = Root::parse(&form_value(&body, "root")).unwrap_or(Root::Movies);
     let rel_s = form_value(&body, "path");
+    let search = form_value(&body, "q");
     let back = |key: &str, text: &str| {
-        let q: String = url::form_urlencoded::Serializer::new(String::new())
-            .append_pair("root", root.as_str())
-            .append_pair("path", &rel_s)
-            .append_pair(key, text)
-            .finish();
+        let mut ser = url::form_urlencoded::Serializer::new(String::new());
+        if search.trim().is_empty() {
+            ser.append_pair("root", root.as_str())
+                .append_pair("path", &rel_s);
+        } else {
+            ser.append_pair("q", search.trim());
+        }
+        let q: String = ser.append_pair(key, text).finish();
         Redirect::to(&format!("/admin/files?{q}")).into_response()
     };
     let Some(rel) = clean_rel(&rel_s) else {

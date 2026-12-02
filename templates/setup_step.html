@@ -21,7 +21,7 @@
         {% for (v, l, sel) in f.options() %}<option value="{{ v }}"{% if sel %} selected{% endif %}>{{ l }}</option>{% endfor %}
         </select>
       {% elif f.is_password() %}
-        <input type="password" id="{{ f.name }}" name="{{ f.name }}" value="{{ f.value }}" autocomplete="new-password">
+        <input type="password" id="{{ f.name }}" name="{{ f.name }}" value="{{ f.value }}"{% if f.stored %} placeholder="••••••••"{% endif %} autocomplete="new-password">
       {% elif f.is_time() %}
         <input type="time" id="{{ f.name }}" name="{{ f.name }}" value="{{ f.value }}">
       {% else %}
