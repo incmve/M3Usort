@@ -133,6 +133,43 @@ pub fn clean_title(name: &str) -> (String, Option<i16>) {
     (t, year)
 }
 
+/// A provider date: 2001-10-16, 2001/10/16, 16-10-2001 or 16/10/2001 (also with a
+/// time after it). None when it isn't a full date.
+pub fn parse_date(s: &str) -> Option<Date> {
+    let d: String = s.trim().chars().take(10).collect();
+    let parts: Vec<&str> = d.split(['-', '/', '.']).collect();
+    let [a, b, c] = parts.as_slice() else {
+        return None;
+    };
+    let num = |x: &str| x.parse::<i16>().ok();
+    let (y, m, day) = if a.len() == 4 {
+        (num(a)?, num(b)?, num(c)?)
+    } else if c.len() == 4 {
+        (num(c)?, num(b)?, num(a)?)
+    } else {
+        return None;
+    };
+    if !(1900..=2100).contains(&y) {
+        return None;
+    }
+    Date::new(y, i8::try_from(m).ok()?, i8::try_from(day).ok()?).ok()
+}
+
+/// The first 4-digit year (1900-2100) anywhere in the text.
+fn any_year(s: &str) -> Option<i16> {
+    let b = s.as_bytes();
+    (0..b.len().saturating_sub(3)).find_map(|i| {
+        let edge_ok = (i == 0 || !b[i - 1].is_ascii_digit())
+            && (i + 4 == b.len() || !b[i + 4].is_ascii_digit());
+        let w = s.get(i..i + 4)?;
+        if edge_ok && w.bytes().all(|c| c.is_ascii_digit()) {
+            year_at(w)
+        } else {
+            None
+        }
+    })
+}
+
 /// What to look for: cleaned title plus the provider's date or year (the
 /// release date wins over a year in the title). None when no title is left.
 pub fn wanted(name: &str, release_date: Option<&str>) -> Option<Wanted> {
@@ -142,10 +179,10 @@ pub fn wanted(name: &str, release_date: Option<&str>) -> Option<Wanted> {
         return None;
     }
     let rd = release_date.map(str::trim).unwrap_or("");
-    let date = rd.get(..10).and_then(|d| d.parse::<Date>().ok());
+    let date = parse_date(rd);
     let year = date
         .map(|d| d.year())
-        .or_else(|| year_at(rd))
+        .or_else(|| any_year(rd))
         .or(title_year);
     Some(Wanted {
         title,
@@ -602,6 +639,17 @@ mod tests {
             pick_dated(&w, &[c(9, "Smallville Chronicles", "2001-01-01")]),
             Outcome::NotFound
         );
+        // Day-month-year dates (seen at providers), and a bare year.
+        assert_eq!(parse_date("01-03-2022"), "2022-03-01".parse().ok());
+        assert_eq!(parse_date("16/10/2001"), "2001-10-16".parse().ok());
+        assert_eq!(parse_date("2001-10-16 00:00:00"), "2001-10-16".parse().ok());
+        assert_eq!(parse_date("2001"), None);
+        assert_eq!(
+            wanted("F1 Talks", Some("01-03-2022")).unwrap().year,
+            Some(2022)
+        );
+        assert_eq!(wanted("X", Some("Released 2019")).unwrap().year, Some(2019));
+        assert_eq!(wanted("X", Some("12345")).unwrap().year, None);
         // Year from the title when the provider has no date.
         let w = wanted("Doctor Who (2005)", None).unwrap();
         assert_eq!(w.year, Some(2005));

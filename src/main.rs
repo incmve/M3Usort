@@ -485,8 +485,14 @@ async fn tmdb_match_test() -> anyhow::Result<()> {
         println!();
     }
     let path = cfg.data_dir.join("tmdb-match-test.tsv");
-    std::fs::write(&path, report)?;
-    println!("All results: {}", path.display());
+    match std::fs::write(&path, report) {
+        Ok(()) => println!("All results: {}", path.display()),
+        Err(e) => println!(
+            "All results could not be written to {} ({e}). With `docker run`, add the same user as \
+             your compose uses, e.g. --user 0:0 when PUID/PGID are 0.",
+            path.display()
+        ),
+    }
     Ok(())
 }
 
