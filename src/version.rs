@@ -78,37 +78,63 @@ pub fn spawn_checker() -> SharedStatus {
     tokio::spawn(async move {
         tokio::time::sleep(FIRST_CHECK_DELAY).await;
         loop {
-            let result = check_once().await;
-            let mut s = st.write().await;
-            s.checked_at = Some(now_utc());
-            match result {
-                Ok(found) => {
-                    s.error = None;
-                    let current = semver::Version::parse(VERSION).expect("Cargo version is semver");
-                    match found {
-                        Some((v, url)) => {
-                            s.update_available = v > current;
-                            if s.update_available {
-                                info!("update available: {VERSION} -> {v} ({url})");
-                            } else {
-                                debug!("up to date ({VERSION}, latest release {v})");
-                            }
-                            s.latest = Some(v.to_string());
-                            s.release_url = Some(url);
-                        }
-                        None => debug!("no Rust releases published yet"),
-                    }
-                }
-                Err(e) => {
-                    warn!("update check failed: {e:#}");
-                    s.error = Some(format!("{e:#}"));
-                }
-            }
-            drop(s);
+            run_check(&st).await;
             tokio::time::sleep(CHECK_INTERVAL).await;
         }
     });
     status
+}
+
+/// One check against GitHub; the result goes into `status`.
+async fn run_check(status: &SharedStatus) {
+    let result = check_once().await;
+    let mut s = status.write().await;
+    s.checked_at = Some(now_utc());
+    match result {
+        Ok(found) => {
+            s.error = None;
+            let current = semver::Version::parse(VERSION).expect("Cargo version is semver");
+            match found {
+                Some((v, url)) => {
+                    s.update_available = v > current;
+                    if s.update_available {
+                        info!("update available: {VERSION} -> {v} ({url})");
+                    } else {
+                        debug!("up to date ({VERSION}, latest release {v})");
+                    }
+                    s.latest = Some(v.to_string());
+                    s.release_url = Some(url);
+                }
+                None => debug!("no releases published yet"),
+            }
+        }
+        Err(e) => {
+            warn!("update check failed: {e:#}");
+            s.error = Some(format!("{e:#}"));
+        }
+    }
+}
+
+/// Least time between two checks started from the page (anyone can click; this
+/// keeps far below GitHub's 60 calls per hour).
+const MANUAL_COOLDOWN_SECS: i64 = 60;
+
+/// "Check now" from the footer. Within a minute of the last one it returns the
+/// stored result without asking GitHub again.
+pub async fn check_now(status: &SharedStatus) -> UpdateStatus {
+    static BUSY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    static LAST: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(i64::MIN / 2);
+    use std::sync::atomic::Ordering::SeqCst;
+    if !status.read().await.enabled {
+        return status.read().await.clone();
+    }
+    let _one = BUSY.lock().await;
+    let now = jiff::Timestamp::now().as_second();
+    if now - LAST.load(SeqCst) >= MANUAL_COOLDOWN_SECS {
+        LAST.store(now, SeqCst);
+        run_check(status).await;
+    }
+    status.read().await.clone()
 }
 
 async fn check_once() -> anyhow::Result<Option<(semver::Version, String)>> {

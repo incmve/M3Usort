@@ -201,7 +201,9 @@ pub fn app_router(state: AppState) -> Router {
         .route("/favicon.png", get(favicon))
         .route("/favicon.ico", get(favicon))
         .route("/api/version", get(api_version))
+        .route("/api/version/check", post(api_version_check))
         .route("/", get(home))
+        .route("/api/account", get(api_account))
         .route("/movies", get(movies_page))
         .route("/series", get(series_page))
         .route("/new", get(new_page))
@@ -281,6 +283,23 @@ struct HomeTpl {
     account: Option<crate::account::View>,
     /// Gluetun URL set and admin: the VPN card loads after the page.
     gluetun: bool,
+}
+
+#[derive(Template)]
+#[template(path = "_account_tile.html")]
+struct AccountTileTpl {
+    account: Option<crate::account::View>,
+}
+
+/// The subscription tile, with connections fresh from the provider (≤ 30 s old).
+async fn api_account(State(st): State<AppState>) -> Response {
+    crate::account::fresh(&st).await;
+    let mut r = render(AccountTileTpl {
+        account: crate::account::view(&st.db).await,
+    });
+    r.headers_mut()
+        .insert(header::CACHE_CONTROL, "no-store".parse().expect("header"));
+    r
 }
 
 #[derive(Deserialize)]
@@ -1499,6 +1518,32 @@ async fn api_version(State(st): State<AppState>) -> Json<VersionInfo> {
         commit: version::COMMIT,
         update: st.update.read().await.clone(),
     })
+}
+
+/// The footer's "check for updates": at most one GitHub call per minute.
+async fn api_version_check(State(st): State<AppState>) -> Response {
+    let u = version::check_now(&st.update).await;
+    let state = if !u.enabled {
+        "off"
+    } else if u.error.is_some() {
+        "failed"
+    } else if u.update_available {
+        "new"
+    } else if u.latest.is_some() {
+        "ok"
+    } else {
+        "none"
+    };
+    let mut r = Json(serde_json::json!({
+        "state": state,
+        "latest": u.latest,
+        "url": u.release_url,
+        "error": u.error,
+    }))
+    .into_response();
+    r.headers_mut()
+        .insert(header::CACHE_CONTROL, "no-store".parse().expect("header"));
+    r
 }
 
 // ------------------------------------------------------------------ login

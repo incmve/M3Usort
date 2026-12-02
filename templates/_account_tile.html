@@ -1,0 +1,6 @@
+  {% if let Some(a) = account %}
+  <div id="acct" class="stat {% if a.level == 2 %}s-bad{% else if a.level == 1 %}s-warn{% else %}s5{% endif %}" title="Status: {{ a.status }} · {{ a.connections }} · checked {{ a.checked }}{% if !a.error.is_empty() %} · last check failed: {{ a.error }}{% endif %}">
+    <div class="n" style="font-size:1.2rem;padding:.35rem 0">{% if let Some(d) = a.days_left %}{% if *d < 0 %}Expired{% else if a.level == 1 %}{{ d }} days{% else %}{{ a.expires }}{% endif %}{% else %}{{ a.status }}{% endif %}</div>
+    <div class="l">Subscription{% if a.level == 0 %} until{% endif %}{% if !a.connections.is_empty() %} · {{ a.connections }}{% endif %}</div>
+  </div>
+  {% endif %}

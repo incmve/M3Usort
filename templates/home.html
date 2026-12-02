@@ -15,12 +15,7 @@
   <a class="stat s2" href="/series" style="text-decoration:none"><div class="n">{{ stats.series }}{% if stats.new_series > 0 %}<span class="plus">+{{ stats.new_series }}</span>{% endif %}</div><div class="l">Series</div></a>
   <a class="stat s3" href="/new" style="text-decoration:none"><div class="n">{{ stats.new_movies + stats.new_series }}</div><div class="l">New this week</div></a>
   <div class="stat s4"><div class="n" style="font-size:1.2rem;padding:.35rem 0">{{ stats.last_ok }}</div><div class="l">Last catalog refresh</div></div>
-  {% if let Some(a) = account %}
-  <div class="stat {% if a.level == 2 %}s-bad{% else if a.level == 1 %}s-warn{% else %}s5{% endif %}" title="Status: {{ a.status }} · {{ a.connections }} · checked {{ a.checked }}{% if !a.error.is_empty() %} · last check failed: {{ a.error }}{% endif %}">
-    <div class="n" style="font-size:1.2rem;padding:.35rem 0">{% if let Some(d) = a.days_left %}{% if *d < 0 %}Expired{% else if a.level == 1 %}{{ d }} days{% else %}{{ a.expires }}{% endif %}{% else %}{{ a.status }}{% endif %}</div>
-    <div class="l">Subscription{% if a.level == 0 %} until{% endif %}{% if !a.connections.is_empty() %} · {{ a.connections }}{% endif %}</div>
-  </div>
-  {% endif %}
+  {% include "_account_tile.html" %}
   {% if gluetun %}
   <div class="stat s6" id="vpn" title="Gluetun">
     <div class="n" style="font-size:1.2rem;padding:.35rem 0">…</div>
@@ -62,4 +57,25 @@
     <button class="btn" type="submit"{% if running %} disabled{% endif %}>Refresh catalog now</button>
   </form>
 </div>
+{% if account.is_some() %}
+<script>
+// Connections in use: fresh from the provider on open and every minute while
+// the page is visible (as in the Python version).
+(function () {
+  async function refresh() {
+    if (document.hidden) return;
+    try {
+      const r = await fetch('/api/account', {cache: 'no-store'});
+      if (!r.ok) return;
+      const html = (await r.text()).trim();
+      const old = document.getElementById('acct');
+      if (html && old) old.outerHTML = html;
+    } catch (e) { /* keep what is shown */ }
+  }
+  refresh();
+  setInterval(refresh, 60000);
+  document.addEventListener('visibilitychange', refresh);
+})();
+</script>
+{% endif %}
 {% endblock %}

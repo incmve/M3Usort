@@ -14,6 +14,8 @@ use crate::web::AppState;
 
 pub const WARN_DAYS: i64 = 30;
 const CHECK_EVERY_SECS: i64 = 6 * 3600;
+/// The dashboard tile asks again when the stored answer is older than this.
+const LIVE_MAX_AGE_SECS: i64 = 30;
 const KEY: &str = "provider_account";
 
 #[derive(Default, Clone, Serialize, Deserialize)]
@@ -157,6 +159,25 @@ pub async fn check(st: &AppState) -> anyhow::Result<()> {
     }
     s::set(&st.db, KEY, &serde_json::to_string(&a)?).await?;
     Ok(())
+}
+
+/// For the dashboard tile: ask the provider when the last try is over 30 s old
+/// (also after a failure), one request at a time, however many pages poll.
+pub async fn fresh(st: &AppState) {
+    static BUSY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    static LAST_TRY: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+    use std::sync::atomic::Ordering::SeqCst;
+    if !st.is_setup_done() {
+        return;
+    }
+    let _one = BUSY.lock().await;
+    if now_secs() - LAST_TRY.load(SeqCst) < LIVE_MAX_AGE_SECS {
+        return; // someone else just asked
+    }
+    LAST_TRY.store(now_secs(), SeqCst);
+    if let Err(e) = check(st).await {
+        tracing::warn!("account check failed: {e:#}");
+    }
 }
 
 /// Scheduler hook: check every 6 hours.

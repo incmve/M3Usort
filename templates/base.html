@@ -48,6 +48,8 @@ td:first-child{color:var(--muted);width:40%;word-break:normal}
 code{background:#23262e;border-radius:4px;padding:.1rem .3rem}
 footer{max-width:46rem;margin:3rem auto 1rem;padding:0 1rem;color:#777;font-size:.8rem}
 main.wide,footer.wide{max-width:76rem}
+footer a.ver{color:inherit;text-decoration:none;border-bottom:1px dotted #777}footer a.ver:hover{color:var(--text)}
+footer .v-ok{color:#8fd19e}footer .v-new{color:#7cc4ff}footer .v-bad{color:#ff9b9b}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(10rem,1fr));gap:1rem;margin-bottom:1rem}
 .stat{border-radius:8px;padding:1rem 1.2rem;color:#fff}
 .stat .n{font-size:1.8rem;font-weight:700} .stat .l{opacity:.85;font-size:.9rem}
@@ -139,7 +141,27 @@ document.addEventListener('submit', async (ev) => {
   } catch (e) { b.textContent = label; b.disabled = false; alert('Request failed: ' + e); }
 });
 </script>
-<footer{% block footclass %}{% endblock %}>{{ page.version }}</footer>
+<footer{% block footclass %}{% endblock %}><a href="#" id="ver" class="ver" title="Check for updates">{{ page.version }}</a><span id="verres"></span></footer>
+<script>
+// Tap the version to check GitHub for a newer release (the app asks at most once a minute).
+(function () {
+  const a = document.getElementById('ver'), out = document.getElementById('verres');
+  if (!a) return;
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+  a.addEventListener('click', async (ev) => {
+    ev.preventDefault();
+    out.innerHTML = ' · checking…';
+    try {
+      const j = await (await fetch('/api/version/check', {method: 'POST'})).json();
+      if (j.state === 'new') out.innerHTML = ' · <span class="v-new">' + esc(j.latest) + ' available</span> · <a href="' + esc(j.url) + '">Changelog</a>';
+      else if (j.state === 'ok') out.innerHTML = ' · <span class="v-ok">up to date</span>';
+      else if (j.state === 'none') out.innerHTML = ' · no releases yet';
+      else if (j.state === 'off') out.innerHTML = ' · update check is off (M3USORT_UPDATE_CHECK)';
+      else out.innerHTML = ' · <span class="v-bad" title="' + esc(j.error || '') + '">check failed</span>';
+    } catch (e) { out.innerHTML = ' · <span class="v-bad" title="' + esc(e) + '">check failed</span>'; }
+  });
+})();
+</script>
 <script>
 // Autofocus only with a mouse: on phones and tablets it would pop up the keyboard
 // on page load. There the keyboard only opens when you tap a field.

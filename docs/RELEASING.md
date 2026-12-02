@@ -58,6 +58,8 @@ The old image tag `rust` is no longer published.
 
 - Every 12 hours (first check 30 s after start) the app asks the GitHub API for
   this repo's releases and picks the highest `vX.Y.Z` tag. Other tags are ignored.
+- Tapping the version in the footer checks right away (anyone can; the app asks
+  GitHub at most once a minute, a second tap shows the last result).
 - Pre-releases only count if you are running a pre-release yourself.
 - If the newest release is higher than the running version, the UI shows a banner
   on the Dashboard (for everyone) with a link to the changelog.
