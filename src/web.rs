@@ -1049,7 +1049,7 @@ async fn playlist_page(
                 .and_then(|v| v.to_str().ok())
                 .map(String::from)
         })
-        .unwrap_or_else(|| "SERVER:5051".into());
+        .unwrap_or_else(|| "SERVER:5050".into());
     render(PlaylistTpl {
         page: Page::nav("Live TV playlist", st.is_admin(&headers).await),
         message: q.msg.unwrap_or_default(),
@@ -2081,7 +2081,7 @@ A plain restart is not enough: environment variables are only read when the cont
 <p><strong>Keep using the Python version:</strong> set the image back to <code>incmve/m3usort:alpha</code> and recreate the container.</p>
 <p><strong>Move to the new version:</strong> install it next to the Python one with its own compose and <code>.env</code>, then take over
 your settings in its setup wizard (“Coming from the Python version?”). See
-<a href="https://github.com/incmve/M3Usort/blob/rust/docs/MOVING-FROM-PYTHON.md">MOVING-FROM-PYTHON.md</a>.</p>"#
+<a href="https://github.com/incmve/M3Usort/blob/main/docs/MOVING-FROM-PYTHON.md">MOVING-FROM-PYTHON.md</a>.</p>"#
             .to_string(),
     };
     format!(

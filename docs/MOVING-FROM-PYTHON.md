@@ -11,7 +11,8 @@ install is never changed, so you can always go back.
 
 Use the compose and `.env` from this repository (see the [README](../README.md)), with
 its **own data folder** (`M3USORT_DATA_PATH`) and a **free port**
-(`M3USORT_HOST_PORT`, e.g. 5051), so both run at the same time.
+(`M3USORT_HOST_PORT`): the default 5050 is the Python port too, so use e.g. 5051
+while both run.
 
 Point `MOVIES_PATH` and `SERIES_PATH` at the same folders as your Python install:
 the existing `.strm` folders are recognised as titles already in your library.

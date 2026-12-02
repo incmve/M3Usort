@@ -1,12 +1,19 @@
-name: Docker Image CI (rust)
+name: Docker Image CI
 on:
   push:
-    branches: [ "rust" ]
+    branches: [ "main" ]
     tags: [ "rust-v*" ]
   pull_request:
-    branches: [ "rust" ]
+    branches: [ "main" ]
+  # Build by hand: Actions → Docker Image CI → Run workflow.
+  workflow_dispatch:
+  # Weekly security check of the dependencies, also when nothing is pushed.
+  # (Scheduled runs only happen on the default branch.)
+  schedule:
+    - cron: "17 5 * * 1"
 jobs:
   test:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -22,27 +29,58 @@ jobs:
             exit 1
           fi
 
+  # Known security holes in the crates (RustSec). A separate check: a new advisory
+  # turns this red without stopping the image build.
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - run: cargo audit
+
   build:
     needs: test
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v7
       - name: Image tags
         id: tags
         run: |
+          # Every tag goes to Docker Hub and to GitHub's registry (ghcr.io).
+          # "rust" is kept for installs that still use M3USORT_IMAGE_TAG=rust.
           if [[ "$GITHUB_REF" == refs/tags/rust-v* ]]; then
             V="${GITHUB_REF_NAME#rust-v}"
-            echo "tags=incmve/m3usort:rust,incmve/m3usort:rust-$V" >> "$GITHUB_OUTPUT"
+            if [[ "$V" == *-* ]]; then
+              NAMES="rust-$V"                     # pre-release: only its own tag
+            else
+              NAMES="latest rust $V rust-$V"
+            fi
           else
-            echo "tags=incmve/m3usort:rust" >> "$GITHUB_OUTPUT"
+            NAMES="latest rust"
           fi
-      - name: Login to dockerhub
+          TAGS=""
+          for n in $NAMES; do
+            TAGS="$TAGS,incmve/m3usort:$n,ghcr.io/incmve/m3usort:$n"
+          done
+          echo "tags=${TAGS#,}" >> "$GITHUB_OUTPUT"
+      - name: Login to Docker Hub
         uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - name: Build and push to dockerhub
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -62,8 +100,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          PRE=""
-          # rust-v0.2.0-beta.1 -> pre-release
-          if [[ "${GITHUB_REF_NAME#rust-v}" == *-* ]]; then PRE="--prerelease"; fi
-          gh release create "$GITHUB_REF_NAME" --title "M3Usort (Rust) ${GITHUB_REF_NAME#rust-v}" \
-            --generate-notes --latest=false $PRE
+          # rust-v1.1.0-beta.1 -> pre-release; otherwise the repo's latest release
+          if [[ "${GITHUB_REF_NAME#rust-v}" == *-* ]]; then
+            FLAGS="--prerelease --latest=false"
+          else
+            FLAGS="--latest"
+          fi
+          gh release create "$GITHUB_REF_NAME" --title "M3Usort ${GITHUB_REF_NAME#rust-v}" \
+            --generate-notes $FLAGS

@@ -23,6 +23,8 @@ RUN touch src/main.rs && cargo auditable build --release --locked
 # ---- runtime ----
 # distroless/cc: glibc + libgcc, no shell, no package manager.
 FROM gcr.io/distroless/cc-debian13:nonroot
+# Links the image on ghcr.io to this repository.
+LABEL org.opencontainers.image.source=https://github.com/incmve/M3Usort
 COPY --from=builder /src/target/release/m3usort /usr/local/bin/m3usort
 
 ENV M3USORT_DATA_DIR=/data

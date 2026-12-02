@@ -1,12 +1,11 @@
-# M3Usort (Rust)
+# M3Usort
 
-> **Work in progress.** A from-scratch rewrite in Rust. The Python version is on the
-> `main` branch.
->
 > **Coming from the Python version?** Install this one next to it and take over your
 > settings in the setup wizard: [docs/MOVING-FROM-PYTHON.md](docs/MOVING-FROM-PYTHON.md).
 
 IPTV playlist manager and `.strm` builder for Jellyfin, on Rust + SQLite.
+The old Python version is frozen on the
+[`python`](https://github.com/incmve/M3Usort/tree/python) branch.
 
 ## Install
 
@@ -18,7 +17,7 @@ docker compose up -d
 All settings for the container are in `.env` ([.env.example](.env.example) explains
 each one); you don't edit `docker-compose.yml`.
 
-1. Open `http://<host>:5051` (your `M3USORT_HOST_PORT`). It shows a generated
+1. Open `http://<host>:5050` (your `M3USORT_HOST_PORT`). It shows a generated
    `M3USORT_KEY`. Put it in `.env` **and in your password manager**.
 2. Run `docker compose up -d` again (Arcane: *Redeploy*). A restart is not enough.
 3. The setup wizard is open for **10 minutes** after the container starts, so nobody

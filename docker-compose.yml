@@ -4,7 +4,7 @@
 # Change .env, then recreate: docker compose up -d   (Arcane: Redeploy)
 services:
   m3usort:
-    image: incmve/m3usort:${M3USORT_IMAGE_TAG:-rust}
+    image: incmve/m3usort:${M3USORT_IMAGE_TAG:-latest}
     container_name: ${M3USORT_CONTAINER_NAME:-m3usort-rs}
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"
@@ -15,4 +15,4 @@ services:
       - ${MOVIES_PATH:-/data/media/movies}:/data/media/movies
       - ${SERIES_PATH:-/data/media/tv}:/data/media/tv
     ports:
-      - ${M3USORT_HOST_PORT:-5051}:5050
+      - ${M3USORT_HOST_PORT:-5050}:5050

@@ -48,7 +48,7 @@ Also fine: put a key in `.env` before the first start. Step 1 is then skipped an
 the wizard starts straight away. Generate it with:
 
 ```
-docker run --rm incmve/m3usort:rust gen-key
+docker run --rm incmve/m3usort gen-key
 # or, without Docker:
 openssl rand -base64 32
 ```

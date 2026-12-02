@@ -18,15 +18,18 @@ GET /api/version
 
 | Tag | What |
 |---|---|
-| `incmve/m3usort:rust` | Latest build of the `rust` branch |
-| `incmve/m3usort:rust-X.Y.Z` | Fixed release, never changes |
+| `incmve/m3usort:latest` | Latest build of `main` |
+| `incmve/m3usort:X.Y.Z` | Fixed release, never changes (also as `rust-X.Y.Z`) |
+| `incmve/m3usort:rust` | Same as `latest`, for installs from before the move |
+| `incmve/m3usort:python` | The frozen Python version (2.0.6), never changes |
 
-Python tags (`latest`, `beta`, `alpha`) are not touched.
+Every tag is also on GitHub's registry: `ghcr.io/incmve/m3usort:<tag>`.
+The Python tags `alpha` and `beta` are no longer built.
 
 ## Making a release
 
 1. Bump `version` in `Cargo.toml` (run `cargo build` once so `Cargo.lock` follows).
-2. Commit and push to `rust`.
+2. Commit and push to `main`.
 3. Tag and push:
    ```
    git tag rust-v0.2.0
@@ -35,11 +38,13 @@ Python tags (`latest`, `beta`, `alpha`) are not touched.
 4. CI then:
    - runs tests and clippy,
    - **fails if the tag doesn't match `Cargo.toml`**,
-   - builds and pushes `rust` and `rust-0.2.0`,
-   - creates a GitHub release with generated notes. It is not marked as the repo's
-     "Latest" release, so the Python release stays the one shown on the repo page.
+   - builds and pushes `latest`, `0.2.0`, `rust-0.2.0` and `rust` (Docker Hub and ghcr.io),
+   - creates a GitHub release with generated notes, marked as the repo's latest.
 
-A tag with a suffix (`rust-v0.3.0-beta.1`) becomes a pre-release.
+A tag with a suffix (`rust-v0.3.0-beta.1`) becomes a pre-release, and only gets its
+own image tag (`rust-0.3.0-beta.1`).
+
+The tag prefix stays `rust-v`: installed versions only look for `rust-v*` releases.
 
 ## Update check
 
@@ -50,7 +55,7 @@ A tag with a suffix (`rust-v0.3.0-beta.1`) becomes a pre-release.
 - If the newest release is higher than the running version, the UI shows a banner
   with a link to the release notes.
 - It **only reports**. Updating is your choice: pull the new image in Arcane, or
-  pin `rust-X.Y.Z` in compose.
+  pin `X.Y.Z` in compose.
 - Unauthenticated GitHub API calls are limited to 60 per hour per IP; two calls a
   day stays far below that.
 - Turn it off with `M3USORT_UPDATE_CHECK=false`. The app then never contacts GitHub.
