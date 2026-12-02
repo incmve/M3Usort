@@ -6,13 +6,16 @@ Do these in order. Nothing here is done yet.
 
 - [ ] Python users (3, all on `:alpha`) know about the move and have
       [MOVING-FROM-PYTHON.md](MOVING-FROM-PYTHON.md).
-- [ ] Release Python 2.0.6 (crash fixes): merge `alpha` → `beta` → `main`, so `:latest`
-      gets them before it changes.
+- [ ] Release Python 2.0.6 (crash fixes): merge `alpha` → `main` (beta is skipped, it
+      goes away), so `:latest` gets them before it changes.
 - [ ] Freeze Python: branch `python` and tag `python-final` from that `main`; copy the
       image `incmve/m3usort:latest` to `incmve/m3usort:python` (no rebuild).
-- [ ] Lock the `python`, `alpha` and `beta` branches (Settings → Branches → rule →
-      *Lock branch*), so no push rebuilds `:alpha`.
-- [ ] Delete `fix/provider-user-agent` (everything in it is already in `main`).
+- [ ] Lock the `python` and `alpha` branches (Settings → Branches → rule →
+      *Lock branch*), so no push rebuilds `:alpha`. Keep `alpha`: the Python users
+      run its image.
+- [ ] Delete `beta` (everything in it is in `alpha`) and `fix/provider-user-agent`
+      (everything in it is already in `main`). The `:beta` image stays on Docker Hub;
+      deleting a branch doesn't remove images.
 
 ## The move
 
@@ -37,7 +40,8 @@ Do these in order. Nothing here is done yet.
       *security updates* (Settings → Code security).
 - [ ] `cargo audit` in CI: on every push, plus a weekly scheduled run (schedules only
       run on the default branch).
-- [ ] Delete the `rust` branch once nothing points at it anymore.
+- [ ] Delete the `rust` branch: obsolete once `main` is Rust. First update the links to
+      it (see above); the `:rust` image tag can still be published from `main`.
 
 ## Can be done today (doesn't depend on the default branch)
 
