@@ -153,6 +153,7 @@ pub fn app_router(state: AppState) -> Router {
         .route("/password", post(change_admin_password))
         .route("/playlist-password", post(change_playlist_password))
         .route("/credentials", post(show_credentials))
+        .route("/api/secret", post(reveal_secret))
         .route(
             "/settings/{step}",
             get(setup::admin_section).post(setup::admin_section_save),
@@ -2041,6 +2042,41 @@ async fn show_credentials(
     resp.headers_mut()
         .insert(header::CACHE_CONTROL, "no-store".parse().expect("header"));
     resp
+}
+
+#[derive(Deserialize)]
+struct RevealForm {
+    name: String,
+    password: String,
+}
+
+/// One stored secret for the eye button on a settings page, after re-entering
+/// the admin password (same rule and lockout as "Show credentials").
+async fn reveal_secret(
+    State(st): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Form(f): Form<RevealForm>,
+) -> Response {
+    let reply = |ok: bool, text: String| {
+        let mut r = Json(serde_json::json!({ "ok": ok, "value": text })).into_response();
+        r.headers_mut()
+            .insert(header::CACHE_CONTROL, "no-store".parse().expect("header"));
+        r
+    };
+    let Some((name, label)) = s::ALL_SECRETS.iter().find(|(n, _)| *n == f.name) else {
+        return reply(false, "Unknown field.".into());
+    };
+    if let Err(e) = check_admin_password(&st, addr, f.password).await {
+        return reply(false, e);
+    }
+    match s::get_secret(&st.db, &st.key, name).await {
+        Ok(Some(v)) => {
+            tracing::info!("{label} was shown to admin at {}", addr.ip());
+            reply(true, v)
+        }
+        Ok(None) => reply(false, "Nothing stored.".into()),
+        Err(e) => reply(false, format!("Cannot read it: {e}")),
+    }
 }
 
 /// The original M3Usort icon, built into the binary.

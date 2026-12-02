@@ -27,7 +27,9 @@ input[type=text],input[type=search],input[type=password],input[type=number],inpu
 .pw{position:relative;display:block}.pw input{padding-right:2.6rem}
 .pw button{position:absolute;right:.3rem;top:50%;transform:translateY(-50%);background:none;border:0;padding:.35rem;color:var(--muted);cursor:pointer;line-height:0}
 .pw button:hover,.pw button[aria-pressed=true]{color:var(--text)}
+[hidden]{display:none!important}
 input::placeholder{color:var(--muted);opacity:1}
+.unlock{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin-top:.5rem}.unlock input{flex:1 1 8rem;width:auto}.unlock .help{flex-basis:100%;color:#ff9b9b}
 .btn{display:inline-block;padding:.55rem 1.1rem;border-radius:6px;border:0;background:var(--accent);color:#0d1b26;font-weight:700;cursor:pointer;text-decoration:none;font:inherit}
 .btn{white-space:nowrap}
 td.act{width:1%;white-space:nowrap;word-break:normal}
@@ -170,21 +172,46 @@ document.addEventListener('submit', async (ev) => {
 })();
 </script>
 <script>
-// Eye button on every password field: shows what you typed. Stored secrets are
-// never sent to the browser, so a field with dots stays empty when revealed.
+// Eye button on every password field. A stored secret (dots) is never in the
+// page: the eye asks for the admin password and then fetches it.
 (function () {
   const eye = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
   const shut = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.9 17.9A10 10 0 0 1 12 19c-7 0-11-7-11-7a18 18 0 0 1 5.1-5.9M9.9 4.2A9 9 0 0 1 12 4c7 0 11 7 11 7a18 18 0 0 1-2.2 3.2M1 1l22 22"/><path d="M14.1 14.1a3 3 0 1 1-4.2-4.2"/></svg>';
+  function setShown(inp, b, show) {
+    inp.type = show ? 'text' : 'password';
+    b.innerHTML = show ? shut : eye; b.title = show ? 'Hide' : 'Show';
+    b.setAttribute('aria-label', show ? 'Hide password' : 'Show password'); b.setAttribute('aria-pressed', String(show));
+  }
+  function unlock(inp, b, wrap) {
+    let row = wrap.nextElementSibling;
+    if (row && row.classList.contains('unlock')) { row.querySelector('input').focus(); return; }
+    row = document.createElement('div'); row.className = 'unlock';
+    row.innerHTML = '<input type="password" placeholder="Admin password to show it" autocomplete="current-password">'
+      + '<button type="button" class="btn secondary">Show</button><div class="help"></div>';
+    wrap.after(row);
+    const pw = row.querySelector('input'), go = row.querySelector('button'), msg = row.querySelector('.help');
+    async function fetchIt() {
+      go.disabled = true; msg.textContent = '';
+      try {
+        const r = await fetch('/admin/api/secret', {method: 'POST', body: new URLSearchParams({name: inp.name, password: pw.value})});
+        const j = await r.json();
+        if (j.ok) { inp.value = j.value; delete inp.dataset.stored; setShown(inp, b, true); row.remove(); return; }
+        msg.textContent = j.value; pw.select();
+      } catch (e) { msg.textContent = 'Request failed.'; }
+      go.disabled = false;
+    }
+    go.addEventListener('click', fetchIt);
+    pw.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); fetchIt(); } });
+    pw.focus();
+  }
   document.querySelectorAll('input[type=password]').forEach((inp) => {
     const wrap = document.createElement('span'); wrap.className = 'pw';
     inp.parentNode.insertBefore(wrap, inp); wrap.appendChild(inp);
     const b = document.createElement('button');
     b.type = 'button'; b.innerHTML = eye; b.title = 'Show'; b.setAttribute('aria-label', 'Show password'); b.setAttribute('aria-pressed', 'false');
     b.addEventListener('click', () => {
-      const show = inp.type === 'password';
-      inp.type = show ? 'text' : 'password';
-      b.innerHTML = show ? shut : eye; b.title = show ? 'Hide' : 'Show';
-      b.setAttribute('aria-label', show ? 'Hide password' : 'Show password'); b.setAttribute('aria-pressed', String(show));
+      if (inp.type === 'password' && inp.dataset.stored && !inp.value) { unlock(inp, b, wrap); return; }
+      setShown(inp, b, inp.type === 'password');
     });
     wrap.appendChild(b);
   });

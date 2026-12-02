@@ -5,8 +5,8 @@
 <h1>Admin</h1>
 {% include "_adminnav.html" %}
 <div class="filters">
-  <a class="btn froot{% if root != "movies" %} secondary{% endif %}" href="/admin/files?root=movies">Movies</a>
-  <a class="btn froot{% if root != "series" %} secondary{% endif %}" href="/admin/files?root=series">Series</a>
+  <a class="btn froot{% if root != "movies" %} secondary{% endif %}"{% if !q.is_empty() %} hidden{% endif %} href="/admin/files?root=movies">Movies</a>
+  <a class="btn froot{% if root != "series" %} secondary{% endif %}"{% if !q.is_empty() %} hidden{% endif %} href="/admin/files?root=series">Series</a>
   <form method="get" action="/admin/files" id="fsearch" style="flex:1 1 14rem;display:flex">
     <input type="search" id="ff" name="q" value="{{ q }}" placeholder="Search movies and series…" autocomplete="off"{% if !q.is_empty() %} data-autofocus{% endif %}>
   </form>
@@ -96,11 +96,11 @@ table.files td:nth-child(4),table.files td:nth-child(5){white-space:nowrap}
       if (q.length >= 2) {
         const url = '/admin/files?q=' + encodeURIComponent(q);
         history.replaceState(null, '', url); load(url);
-        document.querySelectorAll('.froot').forEach(a => a.classList.add('secondary'));
+        document.querySelectorAll('.froot').forEach(a => { a.hidden = true; });
       } else if (q.length === 0) {
         history.replaceState(null, '', browse); load(browse);
         const r = new URLSearchParams(browse.split('?')[1] || '').get('root') || 'movies';
-        document.querySelectorAll('.froot').forEach(a => a.classList.toggle('secondary', !a.href.endsWith('root=' + r)));
+        document.querySelectorAll('.froot').forEach(a => { a.hidden = false; a.classList.toggle('secondary', !a.href.endsWith('root=' + r)); });
       }
     }, 250);
   });
