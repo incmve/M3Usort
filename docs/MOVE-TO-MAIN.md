@@ -6,8 +6,16 @@ Do these in order. Nothing here is done yet.
 
 - [ ] Python users (3, all on `:alpha`) know about the move and have
       [MOVING-FROM-PYTHON.md](MOVING-FROM-PYTHON.md).
-- [ ] Copy the image `incmve/m3usort:alpha` to `incmve/m3usort:python` (no rebuild):
-      `docker buildx imagetools create -t incmve/m3usort:python incmve/m3usort:alpha`
+- [ ] Copy the frozen Python image `incmve/m3usort:alpha` (no rebuild) to Docker Hub as
+      `:python` and to GitHub's registry as a second copy:
+      ```bash
+      echo <GitHub token with write:packages> | docker login ghcr.io -u incmve --password-stdin
+      docker buildx imagetools create -t incmve/m3usort:python \
+        -t ghcr.io/incmve/m3usort:python incmve/m3usort:alpha
+      ```
+      Then on GitHub: your profile → Packages → `m3usort` → Package settings → change
+      visibility to **public** (a first push is private) and connect it to the
+      `M3Usort` repository.
 
 ## Branches (GitHub → Settings → Branches)
 
@@ -35,6 +43,12 @@ until `:latest` is overwritten below. The Python workflow only builds for branch
 - [ ] Keep the release tag prefix `rust-v`: installed versions only look for
       `rust-v*` releases (`src/version.rs`). Switching to `v*` would need a release that
       understands both first.
+- [ ] Publish to **both registries**: every tag also as `ghcr.io/incmve/m3usort:<tag>`.
+      Add `permissions: packages: write` to the build job, a second
+      `docker/login-action` step with `registry: ghcr.io`, `username: ${{ github.actor }}`,
+      `password: ${{ secrets.GITHUB_TOKEN }}`, and the ghcr.io names to the tags.
+      Add `LABEL org.opencontainers.image.source=https://github.com/incmve/M3Usort` to the
+      Dockerfile so the package is linked to the repo automatically.
 - [ ] Add `cargo audit`: on every push and PR, and weekly via `on.schedule` (schedules
       only run on the default branch). The build job already skips anything that
       isn't a push.
