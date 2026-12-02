@@ -31,6 +31,21 @@ pub struct Wanted {
     norm: String,
     pub year: Option<i16>,
     pub date: Option<Date>,
+    /// The year came from the title, not from the provider's date: it may be a
+    /// season's year ("Temptation Island Benelux (2026)").
+    pub year_from_title: bool,
+}
+
+impl Wanted {
+    fn with_title(&self, title: &str, year: Option<i16>) -> Wanted {
+        Wanted {
+            title: title.to_string(),
+            norm: norm(title),
+            year: self.year.or(year),
+            date: self.date,
+            year_from_title: self.year_from_title || (self.year.is_none() && year.is_some()),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -75,19 +90,27 @@ fn year_at(s: &str) -> Option<i16> {
     (1900..=2100).contains(&y).then_some(y)
 }
 
-/// Provider title without the bits TMDB doesn't have: "NL: " / "|NL| " / "[NL] "
-/// prefixes, a trailing "(2001)" / "[2001]" (returned as year), "(NL)"-style tags
-/// and quality tags ("4K", "HEVC", …).
+/// Country and language codes providers put in front of a title ("NL: ",
+/// "|NL| ", "[EN] "). Only these are removed: "NCIS: New York" or "YOU - 2018"
+/// keep their first word.
+const PREFIX_CODES: &[&str] = &[
+    "NL", "BE", "VL", "FL", "UK", "GB", "US", "USA", "EN", "ENG", "DE", "GER", "FR", "ES", "IT",
+    "TR", "PL", "AR", "SE", "DK", "NO", "FI", "PT", "BR", "IN", "KR", "JP", "CN", "MULTI",
+];
+
+fn is_code(s: &str) -> bool {
+    PREFIX_CODES.contains(&s.trim())
+}
+
+/// Provider title without the bits TMDB doesn't have: country/language prefixes
+/// (only the codes above), a trailing "(2001)" / "[2001]" (returned as year),
+/// "(NL)"-style tags and quality tags ("4K", "HEVC", …).
 pub fn clean_title(name: &str) -> (String, Option<i16>) {
     let mut t = name.trim().to_string();
-    // Country/language prefix: up to 4 capitals or digits, then ":", "|", "-" or "]".
     for (open, close) in [("|", "|"), ("[", "]"), ("(", ")")] {
         if let Some(rest) = t.strip_prefix(open)
             && let Some(end) = rest.find(close)
-            && end <= 4
-            && rest[..end]
-                .chars()
-                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+            && is_code(&rest[..end])
         {
             t = rest[end + close.len()..]
                 .trim_start_matches([' ', '-', ':'])
@@ -95,12 +118,7 @@ pub fn clean_title(name: &str) -> (String, Option<i16>) {
         }
     }
     if let Some(pos) = t.find([':', '-', '|'])
-        && pos > 0
-        && pos <= 4
-        && t[..pos]
-            .trim()
-            .chars()
-            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        && is_code(&t[..pos])
         && t[pos + 1..].starts_with(' ')
     {
         t = t[pos + 1..].trim().to_string();
@@ -131,6 +149,43 @@ pub fn clean_title(name: &str) -> (String, Option<i16>) {
     }
     let t = crate::library::cut_quality_tags(&t).trim().to_string();
     (t, year)
+}
+
+/// Other forms of a title to try when the title itself isn't found: without a
+/// trailing "(…)" (also unclosed: "(NL en ENG Gesproken"), without a trailing
+/// year ("Fauda - 2015", "Medisch Centrum West 2024"), and each side of " / ".
+/// A year cut off the end is returned with it.
+pub fn variants(title: &str) -> Vec<(String, Option<i16>)> {
+    let mut out: Vec<(String, Option<i16>)> = Vec::new();
+    let mut push = |t: &str, y: Option<i16>| {
+        let t = t.trim().trim_end_matches([' ', '-', ':', ',']).trim();
+        if !norm(t).is_empty()
+            && norm(t) != norm(title)
+            && !out.iter().any(|(o, _)| norm(o) == norm(t))
+        {
+            out.push((t.to_string(), y));
+        }
+    };
+    if let Some(i) = title.rfind('(')
+        && i > 0
+    {
+        push(&title[..i], None);
+    }
+    let words: Vec<&str> = title.split_whitespace().collect();
+    if words.len() >= 2
+        && let Some(last) = words.last()
+        && last.len() == 4
+        && let Some(y) = year_at(last)
+    {
+        let rest = words[..words.len() - 1].join(" ");
+        push(&rest, Some(y));
+    }
+    if title.contains(" / ") {
+        for part in title.split(" / ") {
+            push(part, None);
+        }
+    }
+    out
 }
 
 /// A provider date: 2001-10-16, 2001/10/16, 16-10-2001 or 16/10/2001 (also with a
@@ -184,11 +239,13 @@ pub fn wanted(name: &str, release_date: Option<&str>) -> Option<Wanted> {
         .map(|d| d.year())
         .or_else(|| any_year(rd))
         .or(title_year);
+    let provider_year = date.map(|d| d.year()).or_else(|| any_year(rd));
     Some(Wanted {
         title,
         norm: n,
         year,
         date,
+        year_from_title: provider_year.is_none() && year.is_some(),
     })
 }
 
@@ -262,8 +319,8 @@ fn candidates(v: &Value) -> Vec<Candidate> {
         .unwrap_or_default()
 }
 
-/// Search TMDB for one series by the rules above.
-pub async fn find_series(
+/// One search with one title (route 1 with a year, route 2 without).
+async fn find_once(
     client: &Client,
     base: &str,
     key: &str,
@@ -295,6 +352,46 @@ pub async fn find_series(
         all.extend(candidates(&v2));
     }
     Ok(pick_title_only(w, &all))
+}
+
+/// Search TMDB for one series by the rules above. Only when nothing is found:
+/// the title's other forms (see `variants`), and, if the year came only from the
+/// title (maybe a season), the title-only route.
+pub async fn find_series(
+    client: &Client,
+    base: &str,
+    key: &str,
+    w: &Wanted,
+    title_only: bool,
+) -> Result<Outcome, String> {
+    let first = find_once(client, base, key, w, title_only).await?;
+    if first != Outcome::NotFound {
+        return Ok(first);
+    }
+    let forms: Vec<Wanted> = variants(&w.title)
+        .into_iter()
+        .map(|(t, y)| w.with_title(&t, y))
+        .collect();
+    for f in &forms {
+        let o = find_once(client, base, key, f, title_only).await?;
+        if o != Outcome::NotFound {
+            return Ok(o);
+        }
+    }
+    if title_only && w.year_from_title {
+        for f in std::iter::once(w).chain(forms.iter()) {
+            let no_year = Wanted {
+                year: None,
+                date: None,
+                ..f.clone()
+            };
+            let o = find_once(client, base, key, &no_year, true).await?;
+            if o != Outcome::NotFound {
+                return Ok(o);
+            }
+        }
+    }
+    Ok(Outcome::NotFound)
 }
 
 // ------------------------------------------------------------------ database
@@ -590,6 +687,15 @@ mod tests {
             ("Star Trek: Picard".into(), None)
         );
         assert_eq!(clean_title("X-Men '97"), ("X-Men '97".into(), None));
+        // Only country/language codes are prefixes.
+        assert_eq!(clean_title("NCIS: New York").0, "NCIS: New York");
+        assert_eq!(
+            clean_title("LOL: Last One Laughing UK").0,
+            "LOL: Last One Laughing UK"
+        );
+        assert_eq!(clean_title("010: De Mensen").0, "010: De Mensen");
+        assert_eq!(clean_title("YOU - 2018").0, "YOU - 2018");
+        assert_eq!(clean_title("ENG - Industry").0, "Industry");
         assert_eq!(norm("Grey's Anatomy"), "grey s anatomy");
         assert_eq!(norm("Law & Order"), "law and order");
     }
@@ -653,6 +759,46 @@ mod tests {
         // Year from the title when the provider has no date.
         let w = wanted("Doctor Who (2005)", None).unwrap();
         assert_eq!(w.year, Some(2005));
+    }
+
+    #[test]
+    fn title_variants() {
+        let v = |t: &str| variants(t);
+        assert_eq!(v("Fauda - 2015"), vec![("Fauda".to_string(), Some(2015))]);
+        assert_eq!(v("YOU - 2018"), vec![("YOU".to_string(), Some(2018))]);
+        assert_eq!(
+            v("Medisch Centrum West 2024"),
+            vec![("Medisch Centrum West".to_string(), Some(2024))]
+        );
+        assert_eq!(
+            v("Puffin Rock (NL en ENG Gesproken"),
+            vec![("Puffin Rock".to_string(), None)]
+        );
+        assert_eq!(
+            v("Mira, Royal Detective (NL Gesproken)"),
+            vec![("Mira, Royal Detective".to_string(), None)]
+        );
+        assert_eq!(
+            v("Entrevias / Wrong Side of the Tracks (2022-2023)"),
+            vec![
+                ("Entrevias / Wrong Side of the Tracks".to_string(), None),
+                ("Entrevias".to_string(), None),
+                ("Wrong Side of the Tracks (2022-2023)".to_string(), None),
+            ]
+        );
+        assert!(v("1899").is_empty());
+        assert!(v("Smallville").is_empty());
+        // The provider's year wins over one cut off the title.
+        let w = wanted("Medisch Centrum West 2024", Some("1988-02-09")).unwrap();
+        let f = w.with_title("Medisch Centrum West", Some(2024));
+        assert_eq!(f.year, Some(1988));
+        assert!(!f.year_from_title);
+        // A year only from the title may be a season's.
+        assert!(
+            wanted("Temptation Island Benelux (2026)", None)
+                .unwrap()
+                .year_from_title
+        );
     }
 
     #[test]
