@@ -105,6 +105,30 @@ async fn get(
     Err("TMDB rate limit".into())
 }
 
+/// TMDB search (`search/movie` or `search/tv`), one page. Only used by
+/// `tmdbmatch`, which accepts a result only when it is unambiguous.
+pub async fn search(
+    client: &Client,
+    base: &str,
+    key: &str,
+    media: &str,
+    query: &str,
+    extra: &[(&str, &str)],
+    page: u32,
+) -> Result<Value, String> {
+    let page = page.to_string();
+    let mut params: Vec<(&str, &str)> = vec![
+        ("query", query),
+        ("include_adult", "false"),
+        ("language", "en-US"),
+        ("page", &page),
+    ];
+    params.extend_from_slice(extra);
+    get(client, base, key, &format!("search/{media}"), &params)
+        .await
+        .map(|v| v.unwrap_or(Value::Null))
+}
+
 fn poster_url(v: &Value) -> Option<String> {
     v.get("poster_path")
         .and_then(Value::as_str)

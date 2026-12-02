@@ -29,6 +29,8 @@ pub const TMDB_ENRICH_ENABLED: &str = "tmdb_enrich_enabled";
 pub const TMDB_ENRICH_TIME: &str = "tmdb_enrich_time";
 pub const CAST_ENRICH_ENABLED: &str = "cast_enrich_enabled";
 pub const CAST_ENRICH_TIME: &str = "cast_enrich_time";
+/// off | year | year_title: TMDB search for series without an id (tmdbmatch.rs).
+pub const TMDB_SEARCH: &str = "tmdb_search";
 pub const BACKUP_ENABLED: &str = "backup_enabled";
 pub const BACKUP_TIME: &str = "backup_time";
 pub const BACKUP_KEEP: &str = "backup_keep";

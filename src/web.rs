@@ -188,6 +188,8 @@ pub fn app_router(state: AppState) -> Router {
         .route("/library", get(library_page))
         .route("/vod/run", post(vod_run))
         .route("/enrich/{job}", post(enrich_run))
+        .route("/enrich/search-mode", post(tmdb_search_mode))
+        .route("/enrich/clear-title-ids", post(clear_title_ids))
         .route("/api/enrich-status", get(enrich_status))
         .route("/playlist", get(playlist_page))
         .route("/playlist/refresh", post(playlist_refresh))
@@ -424,6 +426,8 @@ struct LibraryTpl {
     enrich_tmdb: enrich::JobStatus,
     has_tmdb_key: bool,
     tmdb_parallel: usize,
+    /// off | year | year_title
+    tmdb_search: String,
 }
 
 /// (id, kind, term, created_at, last_check, found_at, found_names)
@@ -572,6 +576,7 @@ async fn library_page(
         enrich_provider: enrich::job_status(&st, enrich::JOB_PROVIDER).await,
         enrich_tmdb: enrich::job_status(&st, enrich::JOB_TMDB).await,
         tmdb_parallel: enrich::TMDB_PARALLEL,
+        tmdb_search: crate::tmdbmatch::mode(&st.db).await,
         has_tmdb_key: s::get_secret(&st.db, &st.key, s::SECRET_TMDB_API_KEY)
             .await
             .ok()
@@ -962,6 +967,40 @@ async fn enrich_run(State(st): State<AppState>, Path(job): Path<String>) -> Resp
     });
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     redirect_with_msg("/library", "Enrichment started. Progress is shown below.")
+}
+
+#[derive(Deserialize)]
+struct SearchModeForm {
+    mode: String,
+}
+
+async fn tmdb_search_mode(State(st): State<AppState>, Form(f): Form<SearchModeForm>) -> Response {
+    use crate::tmdbmatch::{MODE_OFF, MODE_YEAR, MODE_YEAR_TITLE};
+    if ![MODE_OFF, MODE_YEAR, MODE_YEAR_TITLE].contains(&f.mode.as_str()) {
+        return redirect_with_msg("/library", "Unknown setting.");
+    }
+    match s::set(&st.db, s::TMDB_SEARCH, &f.mode).await {
+        Ok(()) => redirect_with_msg(
+            "/library",
+            "TMDB search setting saved. It applies from the next TMDB ID run.",
+        ),
+        Err(e) => redirect_with_msg("/library", &format!("Saving failed: {e}")),
+    }
+}
+
+async fn clear_title_ids(State(st): State<AppState>) -> Response {
+    match crate::tmdbmatch::clear_title_ids(&st.db).await {
+        Ok(n) => {
+            tracing::info!("cleared {n} TMDB id(s) matched by title only");
+            redirect_with_msg(
+                "/library",
+                &format!(
+                    "Cleared {n} id(s) matched by title only. They are not matched by title again."
+                ),
+            )
+        }
+        Err(e) => redirect_with_msg("/library", &format!("Clearing failed: {e}")),
+    }
 }
 
 #[derive(Serialize)]

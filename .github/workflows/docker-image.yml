@@ -1,7 +1,7 @@
 name: Docker Image CI
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "beta" ]
     tags: [ "v*" ]
   pull_request:
     branches: [ "main" ]
@@ -61,6 +61,8 @@ jobs:
             else
               NAMES="latest $V"
             fi
+          elif [[ "$GITHUB_REF" == refs/heads/beta ]]; then
+            NAMES="beta"                          # test builds, never "latest"
           else
             NAMES="latest"
           fi

@@ -5,6 +5,9 @@
 //!      one request per second, one at a time);
 //!   3. Jellyfin's match for items in the library (ProviderIds.Tmdb), read at
 //!      the start of "Cast enrichment" (Jellyfin matches are fixed with Identify).
+//!   4. Series only, last: a TMDB search by title + start date/year, or a title
+//!      TMDB has only once ("search" / "title", see tmdbmatch.rs). Only exact,
+//!      unambiguous matches; 1-3 replace these.
 //!
 //! "Cast enrichment" then fetches TMDB details (cast, poster, plot, seasons,
 //! status) by id: once per TMDB id, a few in parallel, capped app-wide in tmdb.rs.
@@ -26,6 +29,7 @@ use crate::catalog::{self, Kind, now_secs};
 use crate::integrations::{self, as_text};
 use crate::settings as s;
 use crate::tmdb;
+use crate::tmdbmatch;
 use crate::web::AppState;
 
 /// At most one provider request per second, one at a time (as Python).
@@ -221,6 +225,10 @@ pub struct IdCounts {
     pub series_provider: i64,
     pub series_jellyfin: i64,
     pub series_unverified: i64,
+    pub series_search: i64,
+    pub series_title: i64,
+    /// Series searched on TMDB without a match.
+    pub series_no_match: i64,
 }
 
 pub async fn id_counts(db: &sqlx::SqlitePool) -> anyhow::Result<IdCounts> {
@@ -234,7 +242,22 @@ pub async fn id_counts(db: &sqlx::SqlitePool) -> anyhow::Result<IdCounts> {
     };
     let (m, mp, mj, mu): (i64, i64, i64, i64) = sqlx::query_as(q("movies")).fetch_one(db).await?;
     let (s, sp, sj, su): (i64, i64, i64, i64) = sqlx::query_as(q("series")).fetch_one(db).await?;
+    let (ss, stt): (i64, i64) = sqlx::query_as(
+        "SELECT COALESCE(SUM(tmdb_source = 'search'), 0), COALESCE(SUM(tmdb_source = 'title'), 0) FROM series",
+    )
+    .fetch_one(db)
+    .await?;
+    let nm: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM tmdb_search_checked c JOIN series s ON s.series_id = c.item_id
+         WHERE c.kind = 'series' AND (s.tmdb_id IS NULL OR s.tmdb_id = '')",
+    )
+    .fetch_one(db)
+    .await
+    .unwrap_or(0);
     Ok(IdCounts {
+        series_search: ss,
+        series_title: stt,
+        series_no_match: nm,
         movies: m,
         movies_provider: mp,
         movies_jellyfin: mj,
@@ -447,6 +470,11 @@ pub async fn ensure_details(st: &AppState, kind: Kind, id: i64) {
         if provider_checked.is_none() {
             let _ = provider_info(st, kind, id).await;
         }
+        if kind == Kind::Series
+            && let Some(key) = tmdb_key(st).await
+        {
+            search_series_now(st, &key, id).await;
+        }
         if tmdb_checked.is_none()
             && let Some(key) = tmdb_key(st).await
         {
@@ -468,6 +496,54 @@ pub async fn ensure_details(st: &AppState, kind: Kind, id: i64) {
         .is_err()
     {
         tracing::debug!("detail enrichment for {} {id} timed out", kind.as_str());
+    }
+}
+
+/// Opening a series without a TMDB id: search it once now (same rules as the job).
+async fn search_series_now(st: &AppState, key: &str, id: i64) {
+    let mode = tmdbmatch::mode(&st.db).await;
+    if mode == tmdbmatch::MODE_OFF {
+        return;
+    }
+    let row: Option<(String, Option<String>)> = sqlx::query_as(
+        "SELECT s.name, s.release_date FROM series s
+         WHERE s.series_id = ? AND (s.tmdb_id IS NULL OR s.tmdb_id = '')
+           AND NOT EXISTS (SELECT 1 FROM tmdb_search_checked c WHERE c.kind = 'series' AND c.item_id = s.series_id)",
+    )
+    .bind(id)
+    .fetch_optional(&st.db)
+    .await
+    .ok()
+    .flatten();
+    let Some((name, release_date)) = row else {
+        return;
+    };
+    let t = tmdbmatch::Todo {
+        id,
+        name,
+        release_date,
+    };
+    match tmdbmatch::search_one(
+        &st.http,
+        &integrations::tmdb_base(),
+        key,
+        &t,
+        mode == tmdbmatch::MODE_YEAR_TITLE,
+    )
+    .await
+    {
+        Ok(found) => {
+            let o = found.as_ref().map(|(_, o)| o);
+            if let Err(e) = tmdbmatch::store(&st.db, id, o).await {
+                tracing::warn!("TMDB search for series {id}: {e:#}");
+            } else if let Some(tmdbmatch::Outcome::Matched {
+                tmdb_id, source, ..
+            }) = o
+            {
+                tracing::info!("TMDB search: '{}' → {tmdb_id} ({source})", t.name);
+            }
+        }
+        Err(e) => tracing::debug!("TMDB search for series {id}: {e}"),
     }
 }
 
@@ -719,13 +795,40 @@ async fn run_job_inner(st: &AppState, job: &'static str) -> anyhow::Result<Strin
                 with_ids
             })
     } else {
-        run_tmdb_pool(st, &key.unwrap_or_default(), groups, &p)
+        run_tmdb_pool(st, key.as_deref().unwrap_or_default(), groups, &p)
             .await
             .map(|()| Vec::new())
     };
     writer.abort();
     p.save(&st.db).await;
     let with_ids = result?;
+    // Series still without an id: TMDB search (title + date/year, unique title).
+    let mut search_note = None;
+    if job == JOB_PROVIDER
+        && let Some(key) = &key
+    {
+        let mode = tmdbmatch::mode(&st.db).await;
+        if mode != tmdbmatch::MODE_OFF {
+            let todo = tmdbmatch::todo_series(&st.db, true).await?;
+            if !todo.is_empty() {
+                tracing::info!("TMDB search: {} series without an id", todo.len());
+                match tmdbmatch::run_series(
+                    &st.db,
+                    &st.http,
+                    key,
+                    mode == tmdbmatch::MODE_YEAR_TITLE,
+                    todo,
+                    true,
+                    |_, _| {},
+                )
+                .await
+                {
+                    Ok(c) => search_note = Some(c.summary()),
+                    Err(e) => search_note = Some(format!("{e:#}")),
+                }
+            }
+        }
+    }
     // Remember a kind that had no ids, forget it once ids show up again.
     for (kind, _) in &skipped {
         remember_no_id(st, *kind).await?;
@@ -794,6 +897,10 @@ async fn run_job_inner(st: &AppState, job: &'static str) -> anyhow::Result<Strin
     for n in &notes {
         msg.push_str("; ");
         msg.push_str(n);
+    }
+    if let Some(n) = search_note {
+        msg.push_str("; ");
+        msg.push_str(&n);
     }
     sqlx::query("UPDATE enrich_runs SET finished = ?, ok = ?, message = ? WHERE id = ?")
         .bind(now_secs())

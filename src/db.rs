@@ -33,6 +33,19 @@ pub async fn kdf_salt(pool: &SqlitePool) -> anyhow::Result<Vec<u8>> {
     Ok(salt)
 }
 
+/// Open an existing database read-only and without running migrations (for
+/// commands that only look, next to a running app of another version).
+pub async fn open_readonly(path: &Path) -> anyhow::Result<SqlitePool> {
+    let url = format!("sqlite://{}", path.display());
+    let opts = SqliteConnectOptions::from_str(&url)?
+        .read_only(true)
+        .log_slow_statements(log::LevelFilter::Off, std::time::Duration::from_secs(60));
+    Ok(SqlitePoolOptions::new()
+        .max_connections(2)
+        .connect_with(opts)
+        .await?)
+}
+
 pub async fn open(path: &Path, create: bool) -> anyhow::Result<SqlitePool> {
     let url = format!("sqlite://{}", path.display());
     let opts = SqliteConnectOptions::from_str(&url)?

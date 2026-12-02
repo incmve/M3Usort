@@ -20,6 +20,7 @@ mod pymigrate;
 mod settings;
 mod setup;
 mod tmdb;
+mod tmdbmatch;
 mod version;
 mod web;
 
@@ -43,6 +44,9 @@ Commands:
   restore FILE  Check a backup (.db.gz) against M3USORT_KEY and put it in place at the next start
                 (add --without-credentials for a backup made with another key)
   locked-ips    List IPs that are locked out right now
+  tmdb-match-test  Dry run of the TMDB search for series without an id: only reads
+                the database, prints counts and random examples, writes
+                tmdb-match-test.tsv to the data folder. Stores no ids.
   version       Print version and commit
   healthcheck   Exit 0 if the running app answers on /healthcheck (for Docker HEALTHCHECK)
 ";
@@ -93,6 +97,7 @@ async fn main() {
             .await
         }
         "locked-ips" => locked_ips().await,
+        "tmdb-match-test" => tmdb_match_test().await,
         "healthcheck" => healthcheck().await,
         "version" | "-V" | "--version" => {
             println!("{}", version::version_line());
@@ -215,6 +220,7 @@ async fn start_app(
     key: MasterKey,
     update: version::SharedStatus,
 ) -> anyhow::Result<axum::Router> {
+    tmdbmatch::ensure_table(&pool).await?;
     let state = web::AppState::new(pool, key, update).await?;
     catalog::spawn_scheduler(state.clone());
     Ok(web::app_router(state))
@@ -348,6 +354,139 @@ async fn locked_ips() -> anyhow::Result<()> {
     for (ip, min) in list {
         println!("{ip}\tlocked for {min} more minute(s)");
     }
+    Ok(())
+}
+
+/// Dry run of the TMDB search (tmdbmatch.rs): reads the database only (no
+/// migrations, so it can run next to an app of another version), stores nothing.
+async fn tmdb_match_test() -> anyhow::Result<()> {
+    use std::fmt::Write as _;
+    let cfg = Config::from_env()?;
+    let raw = cfg.key.clone().context("M3USORT_KEY is not set")?;
+    anyhow::ensure!(
+        cfg.db_path().exists(),
+        "no database at {}",
+        cfg.db_path().display()
+    );
+    let pool = db::open_readonly(&cfg.db_path()).await?;
+    let key = derive_key(&raw, &pool).await?;
+    let tmdb_key = settings::get_secret(&pool, &key, settings::SECRET_TMDB_API_KEY)
+        .await
+        .context("reading the TMDB key (is M3USORT_KEY the right key?)")?
+        .filter(|k| !k.is_empty())
+        .context("no TMDB key set (Admin → Settings → TMDB)")?;
+    let items = tmdbmatch::todo_series(&pool, false).await?;
+    println!(
+        "{} series without a TMDB id. Searching TMDB (about {} s)…",
+        items.len(),
+        items.len() / 30 + 5
+    );
+    let client = integrations::http_client()?;
+    let mut rows: Vec<(String, String, String, String)> = Vec::new(); // route, provider, tmdb, link
+    let mut report = String::from(
+        "route\tprovider title\tprovider date\tsearched as\ttmdb id\ttmdb title\ttmdb first air date\tlink\n",
+    );
+    let counts = tmdbmatch::run_series(&pool, &client, &tmdb_key, true, items, false, |t, r| {
+        let date = t.release_date.clone().unwrap_or_default();
+        let (route, searched, id, name, tdate) = match r {
+            Ok(Some((
+                w,
+                tmdbmatch::Outcome::Matched {
+                    tmdb_id,
+                    source,
+                    tmdb_name,
+                    tmdb_date,
+                },
+            ))) => (
+                source.to_string(),
+                w.title.clone(),
+                tmdb_id.to_string(),
+                tmdb_name.clone(),
+                tmdb_date.clone(),
+            ),
+            Ok(Some((w, tmdbmatch::Outcome::Ambiguous(n)))) => (
+                format!("ambiguous ({n})"),
+                w.title.clone(),
+                String::new(),
+                String::new(),
+                String::new(),
+            ),
+            Ok(Some((w, tmdbmatch::Outcome::NotFound))) => (
+                "not found".into(),
+                w.title.clone(),
+                String::new(),
+                String::new(),
+                String::new(),
+            ),
+            Ok(Some((w, tmdbmatch::Outcome::NoYear))) => (
+                "no year".into(),
+                w.title.clone(),
+                String::new(),
+                String::new(),
+                String::new(),
+            ),
+            Ok(None) => (
+                "no title".into(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+            ),
+            Err(e) => (
+                format!("error: {e}"),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+            ),
+        };
+        let link = if id.is_empty() {
+            String::new()
+        } else {
+            format!("https://www.themoviedb.org/tv/{id}")
+        };
+        let _ = writeln!(
+            report,
+            "{route}\t{}\t{date}\t{searched}\t{id}\t{name}\t{tdate}\t{link}",
+            t.name
+        );
+        if !id.is_empty() {
+            rows.push((
+                route,
+                format!("{} ({date})", t.name),
+                format!("{name} ({tdate})"),
+                link,
+            ));
+        }
+    })
+    .await?;
+    pool.close().await;
+    println!("\n{}\n", counts.summary());
+    for route in [tmdbmatch::SRC_SEARCH, tmdbmatch::SRC_TITLE] {
+        let mut pick: Vec<&(String, String, String, String)> =
+            rows.iter().filter(|r| r.0 == route).collect();
+        // Random sample: shuffle with random bytes.
+        for i in (1..pick.len()).rev() {
+            let r = u64::from_le_bytes(crypto::random_bytes::<8>()) as usize % (i + 1);
+            pick.swap(i, r);
+        }
+        println!(
+            "{} random examples, {}:",
+            pick.len().min(20),
+            if route == tmdbmatch::SRC_SEARCH {
+                "title + date/year"
+            } else {
+                "title only"
+            }
+        );
+        for (_, provider, tmdb, link) in pick.iter().take(20) {
+            println!("  {provider}  →  {tmdb}  {link}");
+        }
+        println!();
+    }
+    let path = cfg.data_dir.join("tmdb-match-test.tsv");
+    std::fs::write(&path, report)?;
+    println!("All results: {}", path.display());
     Ok(())
 }
 

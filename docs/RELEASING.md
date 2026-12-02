@@ -20,6 +20,7 @@ GET /api/version
 |---|---|
 | `incmve/m3usort:latest` | Latest build of `main` |
 | `incmve/m3usort:X.Y.Z` | Fixed release, never changes |
+| `incmve/m3usort:beta` | Latest build of the `beta` branch (tests, never `latest`) |
 | `incmve/m3usort:python` | The frozen Python version (2.0.6), never changes |
 
 Every tag is also on GitHub's registry: `ghcr.io/incmve/m3usort:<tag>`.

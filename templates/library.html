@@ -28,7 +28,7 @@
 <div class="card" id="enrich">
   {% if !has_tmdb_key %}<div class="msg err">No TMDB key: only the provider's info is used. Set one under Admin → Settings → TMDB.</div>{% endif %}
   <table>
-    <tr><td><strong>TMDB ID enrichment</strong><div class="help">Asks the provider for each title's TMDB id (get_vod_info / get_series_info), one request per second, one at a time. Also confirms or removes ids still to verify. If the first 50 answers for movies or series hold no id at all, that kind is skipped and not asked again for a week, or until the provider changes.</div></td>
+    <tr><td><strong>TMDB ID enrichment</strong><div class="help">Asks the provider for each title's TMDB id (get_vod_info / get_series_info), one request per second, one at a time. Also confirms or removes ids still to verify. If the first 50 answers for movies or series hold no id at all, that kind is skipped and not asked again for a week, or until the provider changes. Then series still without an id are searched on TMDB (see below).</div></td>
       <td id="st-provider">{% if enrich_provider.running %}running: {{ enrich_provider.processed }} / {{ enrich_provider.total }}{% else %}last: {{ enrich_provider.last }}{% if !enrich_provider.message.is_empty() %} — {{ enrich_provider.message }}{% endif %}{% endif %}</td>
       <td class="act"><form method="post" action="/enrich/provider" style="margin:0"><button class="btn secondary" type="submit"{% if enrich_provider.running %} disabled{% endif %}>Run now</button></form></td></tr>
     <tr><td><strong>Cast enrichment</strong><div class="help">Reads Jellyfin's TMDB ids for titles in your library, then gets cast, posters, seasons and status from TMDB for every title with an id ({{ tmdb_parallel }} requests at a time, each TMDB id once). Never searches by name.</div></td>
@@ -39,9 +39,23 @@
     <tr><td>TMDB ids</td><td><strong>Movies</strong></td><td><strong>Series</strong></td></tr>
     <tr><td>From the provider</td><td>{{ ids.movies_provider }}</td><td>{{ ids.series_provider }}</td></tr>
     <tr><td>From Jellyfin (library titles)</td><td>{{ ids.movies_jellyfin }}</td><td>{{ ids.series_jellyfin }}</td></tr>
+    <tr><td>From TMDB search: title + start date or year</td><td>–</td><td>{{ ids.series_search }}</td></tr>
+    <tr><td>From TMDB search: title only (unique on TMDB)</td><td>–</td><td>{{ ids.series_title }}{% if ids.series_title > 0 %}
+      <form method="post" action="/enrich/clear-title-ids" style="display:inline;margin:0 0 0 .6rem" onsubmit="return confirm('Clear the {{ ids.series_title }} id(s) matched by title only?')"><button class="btn secondary" type="submit" style="padding:.1rem .6rem;font-size:.8rem">Clear</button></form>{% endif %}</td></tr>
+    <tr><td>Searched on TMDB, no certain match</td><td>–</td><td>{{ ids.series_no_match }}</td></tr>
     <tr><td>Still to verify with the provider</td><td>{{ ids.movies_unverified }}</td><td>{{ ids.series_unverified }}</td></tr>
     <tr><td>In the catalog</td><td>{{ ids.movies }}</td><td>{{ ids.series }}</td></tr>
   </table>
+  <form method="post" action="/enrich/search-mode" class="actions" style="margin:.8rem 0;gap:.6rem;flex-wrap:wrap;justify-content:flex-start">
+    <label for="tmdb_search" style="margin:0">Series without an id: TMDB search</label>
+    <select name="mode" id="tmdb_search" style="width:auto">
+      <option value="year_title"{% if tmdb_search == "year_title" %} selected{% endif %}>title + date/year, else a title TMDB has only once</option>
+      <option value="year"{% if tmdb_search == "year" %} selected{% endif %}>only title + date/year</option>
+      <option value="off"{% if tmdb_search == "off" %} selected{% endif %}>off</option>
+    </select>
+    <button class="btn secondary" type="submit">Save</button>
+  </form>
+  <p class="help">Runs after TMDB ID enrichment and when you open a series. Only exact matches: same name, and the same start date (±1 day) or year; without a year only when TMDB has one show with that name. Provider and Jellyfin ids always replace these.</p>
   <p class="help">Titles without an id keep the provider's own poster, plot and rating.</p>
   <p class="help" style="margin-bottom:0">Daily times are set under Settings → Schedules. Opening a movie or series fills in its details right away.</p>
 </div>
