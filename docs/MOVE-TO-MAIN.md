@@ -6,45 +6,58 @@ Do these in order. Nothing here is done yet.
 
 - [ ] Python users (3, all on `:alpha`) know about the move and have
       [MOVING-FROM-PYTHON.md](MOVING-FROM-PYTHON.md).
-- [ ] Release Python 2.0.6 (crash fixes): merge `alpha` → `main` (beta is skipped, it
-      goes away), so `:latest` gets them before it changes.
-- [ ] Freeze Python: branch `python` and tag `python-final` from that `main`; copy the
-      image `incmve/m3usort:latest` to `incmve/m3usort:python` (no rebuild).
-- [ ] Lock the `python` and `alpha` branches (Settings → Branches → rule →
-      *Lock branch*), so no push rebuilds `:alpha`. Keep `alpha`: the Python users
-      run its image.
-- [ ] Delete `beta` (everything in it is in `alpha`) and `fix/provider-user-agent`
-      (everything in it is already in `main`). The `:beta` image stays on Docker Hub;
-      deleting a branch doesn't remove images.
+- [ ] Copy the image `incmve/m3usort:alpha` to `incmve/m3usort:python` (no rebuild):
+      `docker buildx imagetools create -t incmve/m3usort:python incmve/m3usort:alpha`
 
-## The move
+## Branches (GitHub → Settings → Branches)
 
-- [ ] On `rust`: `git merge -s ours --allow-unrelated-histories main`, so the Python
-      history stays visible; then move `main` to `rust` (no force-push).
-- [ ] Build workflow: build on `main` instead of `rust`.
-- [ ] **Image tag `latest`** instead of `rust` (workflow, `docker-compose.yml`,
-      `.env.example`, README). Keep publishing `:rust` for a while so existing
-      installs (`M3USORT_IMAGE_TAG=rust`) keep updating; tell them to switch.
+1. [ ] Rename `alpha` → `python`, tag it `python-final`. This is the frozen Python
+       version (2.0.6, with the crash fixes). Lock it (*Lock branch*).
+2. [ ] Make `rust` the default branch (the default branch can't be deleted).
+3. [ ] Delete the old `main` (2.0.5; everything in it is in `python` except a CI
+       action bump), `beta` and `fix/provider-user-agent`.
+4. [ ] Rename `rust` → `main`, the default branch. GitHub redirects old links to
+       `rust`.
+
+Old Docker images (`:latest` = Python 2.0.5, `:alpha`, `:beta`) stay on Docker Hub
+until `:latest` is overwritten below. The Python workflow only builds for branches
+`main`, `beta` and `alpha`; on `python` it never runs again.
+
+## Workflow (`.github/workflows/docker-image.yml`)
+
+- [ ] `on.push.branches` and `on.pull_request.branches`: `rust` → `main`.
+- [ ] Name: `Docker Image CI` (drop "(rust)").
+- [ ] Image tags on a push to `main`: **`latest`**, plus `rust` for a while so
+      existing installs (`M3USORT_IMAGE_TAG=rust`) keep updating.
+- [ ] Image tags on a release tag: `latest`, `X.Y.Z` and `rust-X.Y.Z`.
+- [ ] Release job: `--latest=false` → mark the release as latest (pre-releases
+      excepted).
+- [ ] Keep the release tag prefix `rust-v`: installed versions only look for
+      `rust-v*` releases (`src/version.rs`). Switching to `v*` would need a release that
+      understands both first.
+- [ ] Add `cargo audit`: on every push and PR, and weekly via `on.schedule` (schedules
+      only run on the default branch). The build job already skips anything that
+      isn't a push.
+
+## Repository files
+
+- [ ] **Image tag `latest`** instead of `rust`: `docker-compose.yml`
+      (`M3USORT_IMAGE_TAG` default), `.env.example`, README commands.
 - [ ] **Default port 5050** instead of 5051 (`docker-compose.yml`, `.env.example`,
-      README). MOVING-FROM-PYTHON.md: while both run side by side, the new one needs
-      another port (Python uses 5050).
-- [ ] Links: README, MOVING-FROM-PYTHON.md and the "Python setup" stop page in
-      `src/web.rs` point at `blob/rust` / `tree/rust` → `main`. Remove the
-      "Work in progress" banner.
-- [ ] Release `rust-v1.0.0` (the update check reads the `rust-v*` releases).
+      README). MOVING-FROM-PYTHON.md: side by side, the new one needs another port
+      (Python uses 5050).
+- [ ] Links to `blob/rust` / `tree/rust` → `main`: README, MOVING-FROM-PYTHON.md, the
+      "Python setup" stop page in `src/web.rs`. Remove the "Work in progress" banner.
+- [ ] Release `rust-v1.0.0`.
 
 ## After
 
-- [ ] **Dependabot** (`.github/dependabot.yml` on `main`): `cargo` and
-      `github-actions`, weekly, grouped into one PR. Turn on *Dependabot alerts* and
-      *security updates* (Settings → Code security).
-- [ ] `cargo audit` in CI: on every push, plus a weekly scheduled run (schedules only
-      run on the default branch).
-- [ ] Delete the `rust` branch: obsolete once `main` is Rust. First update the links to
-      it (see above); the `:rust` image tag can still be published from `main`.
+- [ ] **Dependabot** (`.github/dependabot.yml`): `cargo` and `github-actions`, weekly,
+      grouped into one PR. Turn on *Dependabot alerts* and *security updates*
+      (Settings → Code security). Its PRs only run the test job (no secrets needed).
 
 ## Can be done today (doesn't depend on the default branch)
 
 - [ ] **Secret scanning alerts** and **push protection**: Settings → Code security →
       *Secret Protection*. Free for public repositories; it scans every branch and the
-      whole history, not only `main`.
+      whole history.
