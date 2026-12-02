@@ -1,8 +1,7 @@
 //! Version info and the update check.
 //!
-//! The update check asks GitHub for releases of this repo whose tag starts with
-//! `rust-v` (e.g. `rust-v0.2.0`), so it never confuses Python releases with Rust
-//! ones. It only reports; it never updates anything. Unauthenticated GitHub API
+//! The update check asks GitHub for releases of this repo tagged `vX.Y.Z` (e.g.
+//! `v1.0.0`) and ignores other tags. It only reports; it never updates anything. Unauthenticated GitHub API
 //! calls are limited to 60 per hour per IP, so it checks once at start (after a
 //! short delay) and then every 12 hours. Disable with M3USORT_UPDATE_CHECK=false.
 
@@ -21,7 +20,7 @@ pub const COMMIT: &str = match option_env!("M3USORT_GIT_SHA") {
 };
 
 const RELEASES_URL: &str = "https://api.github.com/repos/incmve/M3Usort/releases?per_page=30";
-const TAG_PREFIX: &str = "rust-v";
+const TAG_PREFIX: &str = "v";
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(30);
 const CHECK_INTERVAL: Duration = Duration::from_secs(12 * 60 * 60);
 
@@ -130,7 +129,7 @@ async fn check_once() -> anyhow::Result<Option<(semver::Version, String)>> {
     Ok(pick_latest(&releases, !current.pre.is_empty()))
 }
 
-/// Highest `rust-vX.Y.Z` release. Pre-releases only count if we run one ourselves.
+/// Highest `vX.Y.Z` release. Pre-releases only count if we run one ourselves.
 fn pick_latest(releases: &[Release], include_pre: bool) -> Option<(semver::Version, String)> {
     releases
         .iter()
@@ -177,20 +176,20 @@ mod tests {
     }
 
     #[test]
-    fn picks_highest_rust_release_only() {
+    fn picks_highest_release_only() {
         let r = vec![
-            rel("v2.0.6", false), // Python release: ignored
-            rel("rust-v0.2.0", false),
-            rel("rust-v0.10.0", false), // semver, not string order
-            rel("rust-v0.11.0-beta.1", true),
-            rel("Stable", false),
+            rel("v0.2.0", false),
+            rel("v0.10.0", false), // semver, not string order
+            rel("v0.11.0-beta.1", true),
+            rel("Stable", false),       // other tags: ignored
+            rel("python-final", false), // not a version
         ];
         assert_eq!(pick_latest(&r, false).unwrap().0.to_string(), "0.10.0");
         assert_eq!(
             pick_latest(&r, true).unwrap().0.to_string(),
             "0.11.0-beta.1"
         );
-        assert!(pick_latest(&[rel("v1.0.0", false)], false).is_none());
+        assert!(pick_latest(&[rel("rust-v1.0.0", false)], false).is_none());
     }
 
     #[test]

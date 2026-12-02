@@ -31,8 +31,8 @@ The Python tags `alpha` and `beta` are no longer built.
 2. Commit and push to `main`.
 3. Tag and push:
    ```
-   git tag rust-v0.2.0
-   git push origin rust-v0.2.0
+   git tag v0.2.0
+   git push origin v0.2.0
    ```
 4. CI then:
    - runs tests and clippy,
@@ -40,17 +40,15 @@ The Python tags `alpha` and `beta` are no longer built.
    - builds and pushes `latest` and `0.2.0` (Docker Hub and ghcr.io),
    - creates a GitHub release with generated notes, marked as the repo's latest.
 
-A tag with a suffix (`rust-v0.3.0-beta.1`) becomes a pre-release, and only gets its
+A tag with a suffix (`v0.3.0-beta.1`) becomes a pre-release, and only gets its
 own image tag (`0.3.0-beta.1`).
 
-The git tag prefix stays `rust-v`: installed versions only look for `rust-v*`
-releases. The old image tag `rust` is no longer published.
+The old image tag `rust` is no longer published.
 
 ## Update check
 
 - Every 12 hours (first check 30 s after start) the app asks the GitHub API for
-  this repo's releases and picks the highest `rust-vX.Y.Z` tag. Python releases and
-  other tags are ignored.
+  this repo's releases and picks the highest `vX.Y.Z` tag. Other tags are ignored.
 - Pre-releases only count if you are running a pre-release yourself.
 - If the newest release is higher than the running version, the UI shows a banner
   with a link to the release notes.

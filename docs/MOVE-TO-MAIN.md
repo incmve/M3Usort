@@ -7,7 +7,7 @@
 - [x] Workflow: builds on `main`; tag `latest` on every push, `X.Y.Z` on a
       release (the `rust` image tag is no longer published); everything also on `ghcr.io`; releases marked as
       latest; `cargo audit` on push/PR and weekly; manual *Run workflow* button.
-      Tag prefix stays `rust-v` (installed versions look for it).
+      Release tags are plain `vX.Y.Z`.
 - [x] Dockerfile label linking the image to the repo.
 - [x] Default image tag `latest` and port 5050 (compose, `.env.example`, README,
       docs). Links to `main`/`python`, "Work in progress" banner removed.
@@ -44,5 +44,5 @@ In this order:
 
 ## Later
 
-- [ ] Release `rust-v1.0.0` when you're happy with the tests: bump `version` in
-      `Cargo.toml`, push, then `git tag rust-v1.0.0 && git push origin rust-v1.0.0`.
+- [ ] Release `v1.0.0` when you're happy with the tests: bump `version` in
+      `Cargo.toml`, push, then `git tag v1.0.0 && git push origin v1.0.0`.

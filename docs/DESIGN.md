@@ -64,7 +64,7 @@ is good enough.
 
 9. **Version + update check:** version from `Cargo.toml` plus git commit, shown in
    the footer, `m3usort version` and `/api/version`. The app checks GitHub releases
-   tagged `rust-v*` every 12 h and shows a banner; never auto-updates. Opt out with
+   tagged `v*` every 12 h and shows a banner; never auto-updates. Opt out with
    `M3USORT_UPDATE_CHECK=false`. See [RELEASING.md](RELEASING.md).
 
 ## Milestones

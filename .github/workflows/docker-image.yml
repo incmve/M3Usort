@@ -2,7 +2,7 @@ name: Docker Image CI
 on:
   push:
     branches: [ "main" ]
-    tags: [ "rust-v*" ]
+    tags: [ "v*" ]
   pull_request:
     branches: [ "main" ]
   # Build by hand: Actions → Docker Image CI → Run workflow.
@@ -20,10 +20,10 @@ jobs:
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
       - name: Tag must match Cargo.toml version
-        if: startsWith(github.ref, 'refs/tags/rust-v')
+        if: startsWith(github.ref, 'refs/tags/v')
         run: |
           CARGO_VERSION=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
-          TAG_VERSION="${GITHUB_REF_NAME#rust-v}"
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
           if [ "$CARGO_VERSION" != "$TAG_VERSION" ]; then
             echo "::error::Tag $GITHUB_REF_NAME does not match Cargo.toml version $CARGO_VERSION"
             exit 1
@@ -53,10 +53,9 @@ jobs:
         id: tags
         run: |
           # Every tag goes to Docker Hub and to GitHub's registry (ghcr.io).
-          # Git tags keep the rust-v prefix (the update check looks for it);
-          # image tags are plain versions.
-          if [[ "$GITHUB_REF" == refs/tags/rust-v* ]]; then
-            V="${GITHUB_REF_NAME#rust-v}"
+          # Git tag v1.2.3 -> image tags latest and 1.2.3.
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            V="${GITHUB_REF_NAME#v}"
             if [[ "$V" == *-* ]]; then
               NAMES="$V"                          # pre-release: only its own tag
             else
@@ -91,7 +90,7 @@ jobs:
 
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/rust-v')
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -101,11 +100,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # rust-v1.1.0-beta.1 -> pre-release; otherwise the repo's latest release
-          if [[ "${GITHUB_REF_NAME#rust-v}" == *-* ]]; then
+          # v1.1.0-beta.1 -> pre-release; otherwise the repo's latest release
+          if [[ "${GITHUB_REF_NAME#v}" == *-* ]]; then
             FLAGS="--prerelease --latest=false"
           else
             FLAGS="--latest"
           fi
-          gh release create "$GITHUB_REF_NAME" --title "M3Usort ${GITHUB_REF_NAME#rust-v}" \
+          gh release create "$GITHUB_REF_NAME" --title "M3Usort ${GITHUB_REF_NAME#v}" \
             --generate-notes $FLAGS
