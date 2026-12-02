@@ -4,8 +4,8 @@
 
 - [x] Frozen Python image copied (no rebuild, same digest `sha256:9acc100c…` as
       `:alpha`): `incmve/m3usort:python` and `ghcr.io/incmve/m3usort:python`.
-- [x] Workflow: builds on `main`; tags `latest` + `rust` on every push, `X.Y.Z` +
-      `rust-X.Y.Z` on a release; everything also on `ghcr.io`; releases marked as
+- [x] Workflow: builds on `main`; tag `latest` on every push, `X.Y.Z` on a
+      release (the `rust` image tag is no longer published); everything also on `ghcr.io`; releases marked as
       latest; `cargo audit` on push/PR and weekly; manual *Run workflow* button.
       Tag prefix stays `rust-v` (installed versions look for it).
 - [x] Dockerfile label linking the image to the repo.
@@ -37,12 +37,12 @@ In this order:
 10. [ ] Optional: tag the frozen version on your PC:
         `git fetch && git tag python-final origin/python && git push origin python-final`
         (the locked branch already keeps it; the tag is just a fixed name).
-11. [ ] Your own install: `M3USORT_IMAGE_TAG=latest` in `.env` (`rust` keeps
-        working for now), then `docker compose up -d`.
+11. [ ] Your own install: `M3USORT_IMAGE_TAG=latest` in `.env`, then
+        `docker compose up -d`. The `rust` tag no longer gets updates.
+12. [ ] Optional: delete the old `rust` tag on Docker Hub (Tags). On ghcr.io `rust`
+        and `latest` are one version: leave it, the next build moves `latest` away.
 
 ## Later
 
 - [ ] Release `rust-v1.0.0` when you're happy with the tests: bump `version` in
       `Cargo.toml`, push, then `git tag rust-v1.0.0 && git push origin rust-v1.0.0`.
-- [ ] Stop publishing `:rust` once nothing uses it (remove `rust` from the tag lists
-      in the workflow).

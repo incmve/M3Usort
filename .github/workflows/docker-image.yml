@@ -53,16 +53,17 @@ jobs:
         id: tags
         run: |
           # Every tag goes to Docker Hub and to GitHub's registry (ghcr.io).
-          # "rust" is kept for installs that still use M3USORT_IMAGE_TAG=rust.
+          # Git tags keep the rust-v prefix (the update check looks for it);
+          # image tags are plain versions.
           if [[ "$GITHUB_REF" == refs/tags/rust-v* ]]; then
             V="${GITHUB_REF_NAME#rust-v}"
             if [[ "$V" == *-* ]]; then
-              NAMES="rust-$V"                     # pre-release: only its own tag
+              NAMES="$V"                          # pre-release: only its own tag
             else
-              NAMES="latest rust $V rust-$V"
+              NAMES="latest $V"
             fi
           else
-            NAMES="latest rust"
+            NAMES="latest"
           fi
           TAGS=""
           for n in $NAMES; do

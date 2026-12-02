@@ -19,8 +19,7 @@ GET /api/version
 | Tag | What |
 |---|---|
 | `incmve/m3usort:latest` | Latest build of `main` |
-| `incmve/m3usort:X.Y.Z` | Fixed release, never changes (also as `rust-X.Y.Z`) |
-| `incmve/m3usort:rust` | Same as `latest`, for installs from before the move |
+| `incmve/m3usort:X.Y.Z` | Fixed release, never changes |
 | `incmve/m3usort:python` | The frozen Python version (2.0.6), never changes |
 
 Every tag is also on GitHub's registry: `ghcr.io/incmve/m3usort:<tag>`.
@@ -38,13 +37,14 @@ The Python tags `alpha` and `beta` are no longer built.
 4. CI then:
    - runs tests and clippy,
    - **fails if the tag doesn't match `Cargo.toml`**,
-   - builds and pushes `latest`, `0.2.0`, `rust-0.2.0` and `rust` (Docker Hub and ghcr.io),
+   - builds and pushes `latest` and `0.2.0` (Docker Hub and ghcr.io),
    - creates a GitHub release with generated notes, marked as the repo's latest.
 
 A tag with a suffix (`rust-v0.3.0-beta.1`) becomes a pre-release, and only gets its
-own image tag (`rust-0.3.0-beta.1`).
+own image tag (`0.3.0-beta.1`).
 
-The tag prefix stays `rust-v`: installed versions only look for `rust-v*` releases.
+The git tag prefix stays `rust-v`: installed versions only look for `rust-v*`
+releases. The old image tag `rust` is no longer published.
 
 ## Update check
 
