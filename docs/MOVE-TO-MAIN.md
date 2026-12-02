@@ -1,77 +1,48 @@
 # Checklist: the Rust version becomes `main`
 
-Do these in order. Nothing here is done yet.
+## Done
 
-## Before
+- [x] Frozen Python image copied (no rebuild, same digest `sha256:9acc100c…` as
+      `:alpha`): `incmve/m3usort:python` and `ghcr.io/incmve/m3usort:python`.
+- [x] Workflow: builds on `main`; tags `latest` + `rust` on every push, `X.Y.Z` +
+      `rust-X.Y.Z` on a release; everything also on `ghcr.io`; releases marked as
+      latest; `cargo audit` on push/PR and weekly; manual *Run workflow* button.
+      Tag prefix stays `rust-v` (installed versions look for it).
+- [x] Dockerfile label linking the image to the repo.
+- [x] Default image tag `latest` and port 5050 (compose, `.env.example`, README,
+      docs). Links to `main`/`python`, "Work in progress" banner removed.
+- [x] `.github/dependabot.yml`: cargo, GitHub Actions and the Docker base images,
+      weekly, grouped.
+- [x] `sha2` 0.11.2 was yanked: updated to 0.11.3.
 
-- [ ] Python users (3, all on `:alpha`) know about the move and have
-      [MOVING-FROM-PYTHON.md](MOVING-FROM-PYTHON.md).
-- [ ] Copy the frozen Python image `incmve/m3usort:alpha` (no rebuild) to Docker Hub as
-      `:python` and to GitHub's registry as a second copy:
-      ```bash
-      echo <GitHub token with write:packages> | docker login ghcr.io -u incmve --password-stdin
-      docker buildx imagetools create -t incmve/m3usort:python \
-        -t ghcr.io/incmve/m3usort:python incmve/m3usort:alpha
-      ```
-      Then on GitHub: your profile → Packages → `m3usort` → Package settings → change
-      visibility to **public** (a first push is private) and connect it to the
-      `M3Usort` repository.
+## For Marcel (GitHub settings; not possible from Claude's session)
 
-## Branches (GitHub → Settings → Branches)
+In this order:
 
-1. [ ] Rename `alpha` → `python`, tag it `python-final`. This is the frozen Python
-       version (2.0.6, with the crash fixes). Lock it (*Lock branch*).
-2. [ ] Make `rust` the default branch (the default branch can't be deleted).
-3. [ ] Delete the old `main` (2.0.5; everything in it is in `python` except a CI
-       action bump), `beta` and `fix/provider-user-agent`.
-4. [ ] Rename `rust` → `main`, the default branch. GitHub redirects old links to
-       `rust`.
+1. [ ] Inform the 3 Python users (they run `:alpha`, which never changes; send them
+       [MOVING-FROM-PYTHON.md](MOVING-FROM-PYTHON.md)).
+2. [ ] Settings → General → Default branch: switch to **`rust`**.
+3. [ ] Branches page: rename **`alpha` → `python`**.
+4. [ ] Branches page: delete **`main`** (old 2.0.5), **`beta`**,
+       **`fix/provider-user-agent`** and **`ops/copy-python-image`**.
+5. [ ] Branches page: rename **`rust` → `main`** (stays the default branch).
+6. [ ] Settings → Rules → Rulesets → New branch ruleset for `python`: *Restrict
+       updates* + *Restrict deletions* (locks the frozen version).
+7. [ ] Actions → Docker Image CI → **Run workflow** on `main`: the first build of
+       `:latest` (Rust) on Docker Hub and ghcr.io. (Renaming doesn't trigger a build.)
+8. [ ] Profile → Packages → `m3usort` → Package settings: visibility **public**, and
+       *Connect repository* → `M3Usort`. (A first push to ghcr.io is private.)
+9. [ ] Settings → Code security: turn on **Dependabot alerts**, **Dependabot security
+       updates**, **Secret Protection** (secret scanning) and **Push protection**.
+10. [ ] Optional: tag the frozen version on your PC:
+        `git fetch && git tag python-final origin/python && git push origin python-final`
+        (the locked branch already keeps it; the tag is just a fixed name).
+11. [ ] Your own install: `M3USORT_IMAGE_TAG=latest` in `.env` (`rust` keeps
+        working for now), then `docker compose up -d`.
 
-Old Docker images (`:latest` = Python 2.0.5, `:alpha`, `:beta`) stay on Docker Hub
-until `:latest` is overwritten below. The Python workflow only builds for branches
-`main`, `beta` and `alpha`; on `python` it never runs again.
+## Later
 
-## Workflow (`.github/workflows/docker-image.yml`)
-
-- [ ] `on.push.branches` and `on.pull_request.branches`: `rust` → `main`.
-- [ ] Name: `Docker Image CI` (drop "(rust)").
-- [ ] Image tags on a push to `main`: **`latest`**, plus `rust` for a while so
-      existing installs (`M3USORT_IMAGE_TAG=rust`) keep updating.
-- [ ] Image tags on a release tag: `latest`, `X.Y.Z` and `rust-X.Y.Z`.
-- [ ] Release job: `--latest=false` → mark the release as latest (pre-releases
-      excepted).
-- [ ] Keep the release tag prefix `rust-v`: installed versions only look for
-      `rust-v*` releases (`src/version.rs`). Switching to `v*` would need a release that
-      understands both first.
-- [ ] Publish to **both registries**: every tag also as `ghcr.io/incmve/m3usort:<tag>`.
-      Add `permissions: packages: write` to the build job, a second
-      `docker/login-action` step with `registry: ghcr.io`, `username: ${{ github.actor }}`,
-      `password: ${{ secrets.GITHUB_TOKEN }}`, and the ghcr.io names to the tags.
-      Add `LABEL org.opencontainers.image.source=https://github.com/incmve/M3Usort` to the
-      Dockerfile so the package is linked to the repo automatically.
-- [ ] Add `cargo audit`: on every push and PR, and weekly via `on.schedule` (schedules
-      only run on the default branch). The build job already skips anything that
-      isn't a push.
-
-## Repository files
-
-- [ ] **Image tag `latest`** instead of `rust`: `docker-compose.yml`
-      (`M3USORT_IMAGE_TAG` default), `.env.example`, README commands.
-- [ ] **Default port 5050** instead of 5051 (`docker-compose.yml`, `.env.example`,
-      README). MOVING-FROM-PYTHON.md: side by side, the new one needs another port
-      (Python uses 5050).
-- [ ] Links to `blob/rust` / `tree/rust` → `main`: README, MOVING-FROM-PYTHON.md, the
-      "Python setup" stop page in `src/web.rs`. Remove the "Work in progress" banner.
-- [ ] Release `rust-v1.0.0`.
-
-## After
-
-- [ ] **Dependabot** (`.github/dependabot.yml`): `cargo` and `github-actions`, weekly,
-      grouped into one PR. Turn on *Dependabot alerts* and *security updates*
-      (Settings → Code security). Its PRs only run the test job (no secrets needed).
-
-## Can be done today (doesn't depend on the default branch)
-
-- [ ] **Secret scanning alerts** and **push protection**: Settings → Code security →
-      *Secret Protection*. Free for public repositories; it scans every branch and the
-      whole history.
+- [ ] Release `rust-v1.0.0` when you're happy with the tests: bump `version` in
+      `Cargo.toml`, push, then `git tag rust-v1.0.0 && git push origin rust-v1.0.0`.
+- [ ] Stop publishing `:rust` once nothing uses it (remove `rust` from the tag lists
+      in the workflow).
