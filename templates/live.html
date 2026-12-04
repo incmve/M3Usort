@@ -138,7 +138,13 @@ details.grp summary span{color:var(--muted);font-weight:400;font-size:.85rem}
     idle.hidden = true; vid.hidden = false;
     player = mpegts.createPlayer(
       {type: 'mpegts', isLive: true, url: '/live/stream/' + c.dataset.pos},
-      {lazyLoad: false, enableStashBuffer: false, liveBufferLatencyChasing: true}
+      {
+        // Smooth over smooth-and-fast: keep the IO buffer and don't chase the live
+        // edge (chasing keeps < 1.5 s buffered and skips ahead on every hiccup).
+        enableStashBuffer: true, stashInitialSize: 1024 * 1024,
+        liveBufferLatencyChasing: false, lazyLoad: false,
+        autoCleanupSourceBuffer: true // long viewing must not fill the memory
+      }
     );
     player.attachMediaElement(vid);
     player.on(mpegts.Events.ERROR, (type, detail, info) => {
