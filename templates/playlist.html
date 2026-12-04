@@ -2,7 +2,7 @@
 {% block mainclass %} class="wide"{% endblock %}
 {% block footclass %} class="wide"{% endblock %}
 {% block content %}
-<h1>Live TV playlist</h1>
+<h1>Playlist</h1>
 {% if !message.is_empty() %}<div class="msg ok">{{ message }}</div>{% endif %}
 <div class="stats">
   <div class="stat s1"><div class="n">{{ status.live }}</div><div class="l">Live channels at provider</div></div>
@@ -34,5 +34,17 @@
   <p><a class="btn secondary" href="/admin/playlist/groups">Groups: choose and order</a>
      <a class="btn secondary" href="/admin/playlist/custom">Custom group: channels and order</a></p>
   <p class="help">Admin only. The custom group always comes first, then your groups in your order. A channel name appears only once.</p>
+</div>
+
+<h2>Live TV page</h2>
+<div class="card">
+  <form method="post" action="/playlist/live-guests" class="actions" style="margin:0">
+    <label style="display:flex;gap:.5rem;align-items:center;margin:0">
+      <input type="checkbox" name="live_guests" value="1"{% if live_guests %} checked{% endif %} onchange="this.form.submit()">
+      Guests can watch Live TV
+    </label>
+    <noscript><button class="btn secondary" type="submit">Save</button></noscript>
+  </form>
+  <p class="help"><a href="/live">Live TV</a> shows the channels of this playlist. Every viewer uses one of your provider connections.</p>
 </div>
 {% endblock %}

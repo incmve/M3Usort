@@ -29,8 +29,9 @@ each one); you don't edit `docker-compose.yml`.
 ## Who can do what
 
 - **Guests** (no login, only from your own networks): browse Movies, Series and New,
-  add titles to the library, manage the Wanted list.
-- **Admin**: also Library, Live TV, Jellyfin and Admin.
+  add titles to the library, manage the Wanted list, watch Live TV (the admin can
+  turn that off on the Playlist page).
+- **Admin**: also Library, Playlist, Jellyfin and Admin.
 - Outside your networks every page asks for the admin password. By default your
   networks are the private LAN ranges and Tailscale addresses (100.x); change with
   `M3USORT_GUEST_NETWORKS`. Through a Tailscale subnet router you arrive with the

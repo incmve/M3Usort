@@ -73,6 +73,17 @@ pub async fn load(db: &sqlx::SqlitePool) -> Option<Account> {
     serde_json::from_str(&raw).ok()
 }
 
+/// Connections in use and allowed, as numbers (None when unknown).
+pub async fn connections(db: &sqlx::SqlitePool) -> (Option<i64>, Option<i64>) {
+    match load(db).await {
+        Some(a) => (
+            a.active_cons.trim().parse().ok(),
+            a.max_connections.trim().parse().ok(),
+        ),
+        None => (None, None),
+    }
+}
+
 pub async fn view(db: &sqlx::SqlitePool) -> Option<View> {
     let a = load(db).await?;
     let days_left = a.exp_date.map(|t| {

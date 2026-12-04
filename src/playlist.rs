@@ -292,6 +292,125 @@ pub async fn build(db: &SqlitePool) -> anyhow::Result<(String, usize)> {
     Ok((out, count))
 }
 
+// ------------------------------------------------------------------ Live TV page
+
+/// A channel on the Live TV page.
+pub struct Channel {
+    /// Row in `m3u_entries`; the page plays `/live/stream/<pos>`.
+    pub pos: i64,
+    pub name: String,
+    pub logo: String,
+    /// Two letters for when there is no logo (or it doesn't load).
+    pub initials: String,
+}
+
+pub struct LiveGroup {
+    pub title: String,
+    pub channels: Vec<Channel>,
+}
+
+fn initials(name: &str) -> String {
+    // Skip a "NL |" or "NL:" style prefix, then take the first letters/digits.
+    let rest = name
+        .split_once('|')
+        .or_else(|| name.split_once(':').filter(|(p, _)| p.trim().len() <= 4))
+        .map(|(_, r)| r)
+        .unwrap_or(name);
+    let mut out = String::new();
+    for w in rest.split_whitespace() {
+        if let Some(c) = w.chars().find(|c| c.is_alphanumeric()) {
+            out.extend(c.to_uppercase());
+        }
+        if out.chars().count() == 2 {
+            break;
+        }
+    }
+    if out.is_empty() { "TV".into() } else { out }
+}
+
+/// The live channels of the sorted playlist, grouped as players see them:
+/// the custom group first, then the chosen groups, each name once.
+pub async fn live_channels(db: &SqlitePool) -> anyhow::Result<Vec<LiveGroup>> {
+    let custom_title = s::get(db, s::CUSTOM_GROUP_TITLE)
+        .await?
+        .unwrap_or_else(|| "Custom".into());
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut groups: Vec<LiveGroup> = Vec::new();
+    let push = |groups: &mut Vec<LiveGroup>,
+                seen: &mut HashSet<String>,
+                title: &str,
+                pos: i64,
+                name: String,
+                extinf: &str| {
+        if !seen.insert(name.clone()) {
+            return;
+        }
+        let ch = Channel {
+            pos,
+            logo: attr(extinf, "tvg-logo")
+                .unwrap_or_default()
+                .trim()
+                .to_string(),
+            initials: initials(&name),
+            name,
+        };
+        match groups.last_mut() {
+            Some(g) if g.title == title => g.channels.push(ch),
+            _ => groups.push(LiveGroup {
+                title: title.to_string(),
+                channels: vec![ch],
+            }),
+        }
+    };
+    let custom: Vec<(i64, String, String, String)> = sqlx::query_as(
+        "SELECT e.pos, e.name, e.extinf, e.kind FROM playlist_custom c
+         JOIN m3u_entries e ON e.pos = (SELECT MIN(pos) FROM m3u_entries WHERE name = c.name)
+         ORDER BY c.position",
+    )
+    .fetch_all(db)
+    .await?;
+    for (pos, name, extinf, kind) in custom {
+        if kind == "live" {
+            push(&mut groups, &mut seen, &custom_title, pos, name, &extinf);
+        } else {
+            seen.insert(name);
+        }
+    }
+    let rows: Vec<(i64, String, String, String, String)> = sqlx::query_as(
+        "SELECT e.pos, e.name, e.extinf, e.kind, g.title FROM playlist_groups g
+         JOIN m3u_entries e ON e.group_title = g.title
+         ORDER BY g.position, e.pos",
+    )
+    .fetch_all(db)
+    .await?;
+    for (pos, name, extinf, kind, title) in rows {
+        if kind == "live" {
+            push(&mut groups, &mut seen, &title, pos, name, &extinf);
+        } else {
+            seen.insert(name);
+        }
+    }
+    Ok(groups)
+}
+
+/// Name and stream URL of a live channel, only if it is in the sorted playlist
+/// (so the page can't be used to stream anything else from the provider).
+pub async fn live_stream_url(
+    db: &SqlitePool,
+    pos: i64,
+) -> anyhow::Result<Option<(String, String)>> {
+    Ok(sqlx::query_as(
+        "SELECT e.name, e.url FROM m3u_entries e
+         WHERE e.pos = ? AND e.kind = 'live'
+           AND (EXISTS (SELECT 1 FROM playlist_groups g WHERE g.title = e.group_title)
+                OR e.pos IN (SELECT MIN(m.pos) FROM m3u_entries m
+                             JOIN playlist_custom c ON c.name = m.name GROUP BY m.name))",
+    )
+    .bind(pos)
+    .fetch_optional(db)
+    .await?)
+}
+
 // ------------------------------------------------------------------ queries for the pages
 
 pub struct Group {
@@ -476,6 +595,14 @@ http://p/live/u/p/9.ts\n\
 http://p/movie/u/p/77.mkv\n\
 #EXTINF:-1,No Group\n\
 http://p/live/u/p/5.ts\n";
+
+    #[test]
+    fn channel_initials() {
+        assert_eq!(initials("NL | NPO 1 HD"), "N1");
+        assert_eq!(initials("UK: BBC One"), "BO");
+        assert_eq!(initials("Veronica"), "V");
+        assert_eq!(initials("|"), "TV");
+    }
 
     #[test]
     fn parses_like_python() {

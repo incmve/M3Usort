@@ -2,6 +2,12 @@
 
 Each version's section becomes the text of its GitHub release.
 
+## 3.1.0
+
+- New **Live TV** page: watch the channels of your playlist in the browser. Same groups and order as the playlist; search; shows how many provider connections are in use. Guests can watch too (switch that off on the Playlist page). Every viewer uses one provider connection.
+- The old "Live TV" menu item is now called **Playlist**.
+- Browsers can't play every channel: Dolby (AC3) audio doesn't work in Chrome and Firefox, HEVC needs hardware support, and an iPhone needs iOS 17.1 or newer. Such a channel shows a clear message and is marked in the list.
+
 ## 3.0.1
 
 - TV shows without a TMDB id are now found by searching TMDB on title plus start date or year (or the title alone when TMDB has only one show with that name). Settings and counts under Library.

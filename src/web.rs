@@ -194,6 +194,7 @@ pub fn app_router(state: AppState) -> Router {
         .route("/api/enrich-status", get(enrich_status))
         .route("/playlist", get(playlist_page))
         .route("/playlist/refresh", post(playlist_refresh))
+        .route("/playlist/live-guests", post(live_guests_save))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_admin));
 
     Router::new()
@@ -204,6 +205,10 @@ pub fn app_router(state: AppState) -> Router {
         .route("/api/version/check", post(api_version_check))
         .route("/", get(home))
         .route("/api/account", get(api_account))
+        .route("/live", get(live_page))
+        .route("/live/stream/{pos}", get(live_stream))
+        .route("/api/live/status", get(api_live_status))
+        .route("/static/mpegts.js", get(mpegts_js))
         .route("/movies", get(movies_page))
         .route("/series", get(series_page))
         .route("/new", get(new_page))
@@ -1054,6 +1059,7 @@ fn form_value(body: &str, key: &str) -> String {
 #[template(path = "playlist.html")]
 struct PlaylistTpl {
     page: Page,
+    live_guests: bool,
     message: String,
     status: playlist::Status,
     running: bool,
@@ -1110,13 +1116,162 @@ async fn playlist_page(
         })
         .unwrap_or_else(|| "SERVER:5050".into());
     render(PlaylistTpl {
-        page: Page::nav("Live TV playlist", st.is_admin(&headers).await),
+        page: Page::nav("Playlist", st.is_admin(&headers).await),
+        live_guests: live_guests_allowed(&st).await,
         message: q.msg.unwrap_or_default(),
         status,
         running: st.playlist_running.load(Ordering::SeqCst),
         url: format!("http://{host}/m3u/{output}?password=YOUR_PLAYLIST_PASSWORD"),
         password_set,
     })
+}
+
+// ------------------------------------------------------------------ Live TV
+
+async fn live_guests_allowed(st: &AppState) -> bool {
+    !matches!(
+        s::get(&st.db, s::LIVE_GUESTS)
+            .await
+            .ok()
+            .flatten()
+            .as_deref(),
+        Some("0")
+    )
+}
+
+async fn live_guests_save(State(st): State<AppState>, body: String) -> Response {
+    let on = form_value(&body, "live_guests") == "1";
+    if let Err(e) = s::set(&st.db, s::LIVE_GUESTS, if on { "1" } else { "0" }).await {
+        return redirect_with_msg("/playlist", &format!("Could not save: {e}"));
+    }
+    redirect_with_msg(
+        "/playlist",
+        if on {
+            "Guests can watch Live TV."
+        } else {
+            "Only the admin can watch Live TV now."
+        },
+    )
+}
+
+#[derive(Template)]
+#[template(path = "live.html")]
+struct LiveTpl {
+    page: Page,
+    allowed: bool,
+    groups: Vec<playlist::LiveGroup>,
+    total: usize,
+}
+
+async fn live_page(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    let is_admin = st.is_admin(&headers).await;
+    let allowed = is_admin || live_guests_allowed(&st).await;
+    let groups = if allowed {
+        playlist::live_channels(&st.db).await.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    render(LiveTpl {
+        page: Page::nav("Live TV", is_admin),
+        allowed,
+        total: groups.iter().map(|g| g.channels.len()).sum(),
+        groups,
+    })
+}
+
+/// Client for streams: no overall time limit (a stream runs for hours), but
+/// give up when the provider sends nothing for 30 s.
+fn live_client() -> &'static reqwest::Client {
+    static C: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    C.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(15))
+            .read_timeout(std::time::Duration::from_secs(30))
+            .user_agent(crate::integrations::provider_user_agent())
+            .build()
+            .expect("http client")
+    })
+}
+
+/// The provider's stream, passed through. The browser never sees the provider
+/// URL (it holds your login). Closing the tab, Stop or another channel drops this
+/// connection, and with it the provider connection.
+async fn live_stream(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Path(pos): Path<i64>,
+) -> Response {
+    if !(st.is_admin(&headers).await || live_guests_allowed(&st).await) {
+        return (StatusCode::FORBIDDEN, "Live TV is only for the admin.").into_response();
+    }
+    let (name, url) = match playlist::live_stream_url(&st.db, pos).await {
+        Ok(Some(v)) => v,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                "Channel not in the playlist (reload the page).",
+            )
+                .into_response();
+        }
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    };
+    if url.to_ascii_lowercase().contains(".m3u8") {
+        return (
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "This channel is an HLS stream; the browser player only plays MPEG-TS.",
+        )
+            .into_response();
+    }
+    let resp = match live_client().get(&url).send().await {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::warn!(
+                "Live TV: {name}: {}",
+                crate::logfile::redact(&e.to_string())
+            );
+            return (StatusCode::BAD_GATEWAY, "The provider did not answer.").into_response();
+        }
+    };
+    if !resp.status().is_success() {
+        let code = resp.status();
+        tracing::warn!("Live TV: {name}: provider answered {code}");
+        let text = if code.as_u16() == 403 || code.as_u16() == 458 || code.as_u16() == 509 {
+            format!("The provider refused ({code}). Maybe all connections are in use.")
+        } else {
+            format!("The provider answered {code}.")
+        };
+        return (StatusCode::BAD_GATEWAY, text).into_response();
+    }
+    tracing::info!("Live TV: {name} started for {}", addr.ip());
+    let mut r = axum::body::Body::from_stream(resp.bytes_stream()).into_response();
+    let h = r.headers_mut();
+    h.insert(header::CONTENT_TYPE, "video/mp2t".parse().expect("header"));
+    h.insert(header::CACHE_CONTROL, "no-store".parse().expect("header"));
+    r
+}
+
+/// Connections in use for the Live TV page (fresh from the provider, ≤ 30 s old).
+async fn api_live_status(State(st): State<AppState>) -> Response {
+    crate::account::fresh(&st).await;
+    let (in_use, max) = crate::account::connections(&st.db).await;
+    let mut r = Json(serde_json::json!({ "in_use": in_use, "max": max })).into_response();
+    r.headers_mut()
+        .insert(header::CACHE_CONTROL, "no-store".parse().expect("header"));
+    r
+}
+
+/// mpegts.js 1.8.2 (Apache-2.0, github.com/xqq/mpegts.js), built into the binary.
+async fn mpegts_js() -> Response {
+    const JS: &[u8] = include_bytes!("../static/mpegts.js");
+    (
+        [
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "public, max-age=604800"),
+        ],
+        JS,
+    )
+        .into_response()
 }
 
 async fn playlist_refresh(State(st): State<AppState>) -> Response {

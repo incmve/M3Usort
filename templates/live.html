@@ -1,0 +1,228 @@
+{% extends "base.html" %}
+{% block mainclass %} class="wide"{% endblock %}
+{% block footclass %} class="wide"{% endblock %}
+{% block content %}
+<h1>Live TV</h1>
+{% if !allowed %}
+<div class="card"><p>Live TV is only for the admin. <a href="/login">Admin login</a></p></div>
+{% else if total == 0 %}
+<div class="card"><p>No channels yet. The admin chooses the groups on the Playlist page (and downloads the provider's playlist there).</p></div>
+{% else %}
+<div class="lt">
+  <div class="pl">
+    <div class="scr">
+      <video id="vid" controls playsinline hidden></video>
+      <div id="idle" class="idle"><svg width="44" height="44" viewBox="0 0 24 24" fill="#ffffff30"><path d="M8 5v14l11-7z"/></svg><div id="idletext">Tap a channel to start</div></div>
+      <span id="livebadge" class="live" hidden>LIVE</span>
+    </div>
+    <div class="now">
+      <span id="nowlogo" class="logo" hidden></span>
+      <div class="t"><b id="nowname">Nothing playing</b><p class="help" id="nownote"></p></div>
+      <span class="conn" id="conn" hidden><span id="dots"></span> <span id="conntext"></span></span>
+      <button class="btn secondary" id="stop" type="button" hidden>Stop</button>
+    </div>
+    <div class="warn" id="warn" hidden>Both connections are in use (TiviMate or another viewer). Starting a channel may fail or stop the other one.</div>
+  </div>
+  <div class="side">
+    <input type="search" id="q" placeholder="Search channels…" autocomplete="off">
+    {% for g in groups %}
+    <details class="grp"{% if loop.first %} open{% endif %}><summary>{{ g.title }} <span>{{ g.channels.len() }}</span></summary>
+      {% for c in g.channels %}
+      <div class="ch" data-pos="{{ c.pos }}" data-name="{{ c.name }}" data-group="{{ g.title }}" data-logo="{{ c.logo }}" data-ini="{{ c.initials }}" tabindex="0" role="button">
+        <span class="logo">{% if c.logo.is_empty() %}{{ c.initials }}{% else %}<img src="{{ c.logo }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}</span>
+        <span class="n">{{ c.name }}</span><small class="mark"></small>
+      </div>
+      {% endfor %}
+    </details>
+    {% endfor %}
+    <p class="help" id="nohits" hidden>No channel matches.</p>
+  </div>
+</div>
+<style>
+.lt{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(18rem,1fr);gap:1rem;align-items:start}
+@media(max-width:800px){.lt{grid-template-columns:1fr}.lt .pl{position:sticky;top:0;z-index:5}}
+.pl,.side{background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.pl{overflow:hidden}.side{padding:.7rem}
+.scr{aspect-ratio:16/9;background:radial-gradient(120% 90% at 30% 20%,#2b3f5c 0%,#141a24 55%,#0b0e13 100%);position:relative;display:flex;align-items:center;justify-content:center;color:#9aa4b2}
+.scr video{position:absolute;inset:0;width:100%;height:100%;background:#000}
+.scr .idle{text-align:center;padding:1rem;max-width:30rem}
+.scr .live{position:absolute;top:.6rem;left:.6rem;background:#c0392b;color:#fff;font-size:.72rem;font-weight:700;padding:.15rem .45rem;border-radius:4px;letter-spacing:.04em;pointer-events:none}
+.now{display:flex;align-items:center;gap:.7rem;padding:.7rem .9rem;flex-wrap:wrap}
+.now .t{flex:1;min-width:8rem}.now b{display:block}.now .help{margin:0}
+.logo{width:2.4rem;height:2.4rem;border-radius:8px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:.72rem;color:#fff;flex:none;background:#3a4252;overflow:hidden}
+.logo img{width:100%;height:100%;object-fit:contain;background:#ffffff10}
+.conn{display:inline-flex;gap:.35rem;align-items:center;font-size:.85rem;color:#c8ccd4;background:#232833;border-radius:999px;padding:.2rem .6rem}
+.conn i{width:.55rem;height:.55rem;border-radius:50%;background:#3a3f4a;display:inline-block;margin-right:.15rem}.conn i.on{background:#8fd19e}
+.warn{margin:0 .9rem .9rem;padding:.55rem .7rem;border-radius:8px;background:#3a321f;color:#e8c987;font-size:.88rem}
+.side input{width:100%;margin-bottom:.6rem}
+details.grp{border-top:1px solid var(--line)}details.grp:first-of-type{border-top:0}
+details.grp summary{cursor:pointer;padding:.55rem .3rem;font-weight:600;display:flex;justify-content:space-between;list-style:none}
+details.grp summary::-webkit-details-marker{display:none}
+details.grp summary span{color:var(--muted);font-weight:400;font-size:.85rem}
+.ch{display:flex;align-items:center;gap:.6rem;padding:.4rem;border-radius:8px;cursor:pointer}
+.ch:hover,.ch:focus{background:#262b35;outline:none}.ch.on{background:#1f3347;outline:1px solid #2f5577}
+.ch .n{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ch .mark{color:#ff9b9b;white-space:nowrap}.ch.on .mark{color:#7cc4ff}
+</style>
+<script src="/static/mpegts.js"></script>
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const vid = $('vid'), idle = $('idle'), idleText = $('idletext');
+  let player = null, current = null, inUse = null, max = null;
+
+  // Channels this browser could not play fully, remembered per browser.
+  const KEY = 'm3usort-live-marks';
+  let marks = {};
+  try { marks = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { marks = {}; }
+  function saveMark(name, text) {
+    marks[name] = text;
+    try { localStorage.setItem(KEY, JSON.stringify(marks)); } catch (e) {}
+    showMarks();
+  }
+  function showMarks() {
+    document.querySelectorAll('.ch').forEach((c) => {
+      const m = c.querySelector('.mark');
+      c.classList.toggle('on', c === current);
+      m.textContent = c === current ? '▶ playing' : (marks[c.dataset.name] || '');
+    });
+  }
+
+  function logoHtml(el, c) {
+    el.innerHTML = '';
+    if (c.dataset.logo) {
+      const img = document.createElement('img');
+      img.src = c.dataset.logo; img.alt = ''; img.referrerPolicy = 'no-referrer';
+      img.onerror = () => { el.textContent = c.dataset.ini; };
+      el.appendChild(img);
+    } else { el.textContent = c.dataset.ini; }
+  }
+  document.querySelectorAll('.ch .logo img').forEach((img) => {
+    img.onerror = () => { const c = img.closest('.ch'); img.parentNode.textContent = c.dataset.ini; };
+  });
+
+  function canPlay(type) {
+    const MS = window.ManagedMediaSource || window.MediaSource;
+    try { return !!(MS && MS.isTypeSupported(type)); } catch (e) { return false; }
+  }
+
+  function stop(text) {
+    if (player) {
+      try { player.pause(); player.unload(); player.detachMediaElement(); player.destroy(); } catch (e) {}
+      player = null;
+    }
+    vid.hidden = true; vid.removeAttribute('src');
+    idle.hidden = false; idleText.textContent = text || 'Tap a channel to start';
+    $('livebadge').hidden = true; $('stop').hidden = true; $('nowlogo').hidden = true;
+    $('nowname').textContent = 'Nothing playing'; $('nownote').textContent = '';
+    current = null; showMarks();
+    setTimeout(status, 3000);
+  }
+
+  function failed(text) {
+    const c = current; stop(text);
+    if (c) { $('nowname').textContent = c.dataset.name; $('nownote').textContent = 'Could not play'; }
+  }
+
+  function play(c) {
+    if (!window.mpegts || !mpegts.getFeatureList().mseLivePlayback) {
+      failed('This browser can’t play live streams. On an iPhone you need iOS 17.1 or newer.');
+      return;
+    }
+    stop();
+    current = c; c.why = ''; showMarks();
+    $('nowname').textContent = c.dataset.name;
+    $('nownote').textContent = c.dataset.group + ' · starting…';
+    const logo = $('nowlogo'); logoHtml(logo, c); logo.hidden = false;
+    $('stop').hidden = false;
+    idle.hidden = true; vid.hidden = false;
+    player = mpegts.createPlayer(
+      {type: 'mpegts', isLive: true, url: '/live/stream/' + c.dataset.pos},
+      {lazyLoad: false, enableStashBuffer: false, liveBufferLatencyChasing: true}
+    );
+    player.attachMediaElement(vid);
+    player.on(mpegts.Events.ERROR, (type, detail, info) => {
+      let text = 'This channel can’t play in the browser.';
+      if (type === mpegts.ErrorTypes.NETWORK_ERROR) {
+        // info.code is the HTTP status of /live/stream (see live_stream in web.rs).
+        const code = info && info.code;
+        text = code === 403 ? 'Live TV is only for the admin.'
+          : code === 404 ? 'This channel is no longer in the playlist. Reload the page.'
+          : code === 415 ? 'This channel is an HLS stream; the browser player can\u2019t play it.'
+          : code === 502 ? 'The provider refused or didn\u2019t answer. Maybe all connections are in use.'
+          : 'The stream stopped or could not start.';
+      } else {
+        const msg = String((info && (info.msg || info.message)) || detail || '');
+        const why = c.why || (/ac-3|ec-3/i.test(msg) ? 'dolby' : /hev|hvc|h265/i.test(msg) ? 'hevc' : '');
+        if (why === 'dolby') {
+          text = 'This channel has Dolby audio, which this browser can\u2019t play. Try Edge or Safari, or watch it in your IPTV player.';
+          saveMark(c.dataset.name, 'Dolby audio: not here');
+        } else if (why === 'hevc') {
+          text = 'This channel is HEVC (H.265), which this browser or device can\u2019t play.';
+          saveMark(c.dataset.name, 'HEVC: not here');
+        } else {
+          saveMark(c.dataset.name, 'can\u2019t play here');
+        }
+      }
+      if (current === c) failed(text);
+    });
+    player.on(mpegts.Events.MEDIA_INFO, (mi) => {
+      // Remember why, in case the browser refuses the stream right after this.
+      if (mi.audioCodec && !canPlay('audio/mp4; codecs="' + mi.audioCodec + '"')) c.why = 'dolby';
+      else if (mi.videoCodec && !canPlay('video/mp4; codecs="' + mi.videoCodec + '"')) c.why = 'hevc';
+    });
+    player.load();
+    const p = player.play(); if (p && p.catch) p.catch(() => {});
+    vid.addEventListener('playing', () => {
+      if (current !== c) return;
+      $('livebadge').hidden = false;
+      if ($('nownote').textContent.endsWith('starting…')) $('nownote').textContent = c.dataset.group;
+    }, {once: true});
+    setTimeout(status, 4000);
+    setTimeout(status, 35000); // the app asks the provider at most every 30 s
+  }
+
+  document.querySelectorAll('.ch').forEach((c) => {
+    c.addEventListener('click', () => (current === c ? null : play(c)));
+    c.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); c.click(); } });
+  });
+  $('stop').addEventListener('click', () => stop());
+  window.addEventListener('pagehide', () => { if (player) { try { player.destroy(); } catch (e) {} } });
+
+  // Connections in use, fresh from the provider (the app asks at most every 30 s).
+  async function status() {
+    try {
+      const j = await (await fetch('/api/live/status', {cache: 'no-store'})).json();
+      inUse = j.in_use; max = j.max;
+    } catch (e) { return; }
+    if (inUse == null || max == null) { $('conn').hidden = true; $('warn').hidden = true; return; }
+    $('dots').innerHTML = Array.from({length: Math.min(max, 6)}, (_, i) => '<i class="' + (i < inUse ? 'on' : '') + '"></i>').join('');
+    $('conntext').textContent = inUse + ' of ' + max + ' in use';
+    $('conn').hidden = false;
+    $('warn').hidden = !(inUse >= max && !current);
+  }
+  status();
+  setInterval(() => { if (!document.hidden) status(); }, 60000);
+
+  // Search across all groups.
+  const q = $('q');
+  q.addEventListener('input', () => {
+    const t = q.value.trim().toLowerCase();
+    let hits = 0;
+    document.querySelectorAll('details.grp').forEach((d) => {
+      let n = 0;
+      d.querySelectorAll('.ch').forEach((c) => {
+        const show = !t || c.dataset.name.toLowerCase().includes(t);
+        c.hidden = !show; if (show) n++;
+      });
+      d.hidden = n === 0;
+      if (t) d.open = n > 0;
+      hits += n;
+    });
+    $('nohits').hidden = hits > 0;
+  });
+  showMarks();
+})();
+</script>
+{% endif %}
+{% endblock %}

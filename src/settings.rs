@@ -16,6 +16,8 @@ pub const SERIES_DIR: &str = "series_dir";
 pub const JELLYFIN_ENABLED: &str = "jellyfin_enabled";
 pub const JELLYFIN_URL: &str = "jellyfin_url";
 pub const PLAYLIST_OUTPUT: &str = "playlist_output";
+/// "0" = only the admin may watch on the Live TV page (default: guests too).
+pub const LIVE_GUESTS: &str = "live_guests";
 pub const PLAYLIST_REFRESH_HOURS: &str = "playlist_refresh_hours";
 pub const CUSTOM_GROUP_TITLE: &str = "custom_group_title";
 /// First line of the provider's M3U (#EXTM3U plus attributes like url-tvg), kept for the output.
