@@ -57,6 +57,21 @@ table.files td:nth-child(2){word-break:break-word}
 table.files td:nth-child(4),table.files td:nth-child(5){white-space:nowrap}
 .badge.k-strm{background:#1f2f3a;color:#7cc4ff}.badge.k-video{background:#3a1f1f;color:#ffb0b0}.badge.k-mixed{background:#3a321f;color:#e8c987}
 .badge.k-empty,.badge.k-other{background:#2a2e38;color:#c8ccd4}
+.badge{white-space:nowrap}
+/* Phone: each row becomes a small card (name on its own line, details below). */
+@media (max-width:700px){
+  table.files,table.files tbody{display:block}
+  table.files tr{display:grid;grid-template-columns:2rem auto 1fr;column-gap:.6rem;padding:.55rem .5rem;border-bottom:1px solid var(--line)}
+  table.files tr:last-child{border-bottom:0}
+  table.files th{display:none}
+  table.files th:first-child{display:block;padding:0}
+  table.files td{padding:.1rem 0;border:0}
+  table.files td:first-child{grid-row:1 / span 3;padding-top:.15rem}
+  table.files td:nth-child(2),table.files td:nth-child(3){grid-column:2 / -1}
+  table.files td:nth-child(4){grid-column:2}
+  table.files td:nth-child(5){grid-column:3}
+  table.files td[colspan]{grid-column:2 / -1}
+}
 .btn.danger{background:#8e2f2f;border-color:#8e2f2f;color:#fff}.btn.danger:disabled{opacity:.5}
 </style>
 <script>
