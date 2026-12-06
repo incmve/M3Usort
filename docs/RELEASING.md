@@ -26,6 +26,27 @@ GET /api/version
 Every tag is also on GitHub's registry: `ghcr.io/incmve/m3usort:<tag>`.
 The Python tags `alpha` and `beta` are no longer built.
 
+## Version numbers
+
+`MAJOR.MINOR.PATCH` (semantic versioning):
+
+- **Fixes only** → raise the last number: 3.2.0 → 3.2.1 → 3.2.2.
+- **New features** → raise the middle number, last back to 0: 3.2.2 → 3.3.0.
+  A release with features and fixes counts as a feature release.
+- **Breaking change** → raise the first number: 4.0.0. Breaking means people
+  must do something by hand when updating (e.g. a new required setting), or
+  going back to the previous image no longer works.
+
+With beta:
+
+- The number is decided by everything on beta **since the last release**, not
+  per commit. The first change after a release raises it (a fix → 3.2.1); a
+  feature that follows before the release raises it further (→ 3.3.0).
+- A fix to something not released yet doesn't raise it again (a bug found in
+  3.2.0 on beta before 3.2.0 is released stays 3.2.0).
+- The bump goes in the same commit as the change, together with its line in
+  `CHANGELOG.md`. Pushing beta to main then releases it automatically.
+
 ## Making a release
 
 Versions start at **3.0.0** (the Python version ended at 2.0.6; old Python image
