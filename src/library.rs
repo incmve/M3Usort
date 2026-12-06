@@ -485,6 +485,9 @@ async fn count_strm(dir: &Path) -> usize {
     n
 }
 
+/// series_id, folder, synced_version, catalog version, episode files.
+type SeriesRow = (i64, String, Option<i64>, Option<i64>, i64);
+
 /// New episodes for every series in the library. Only series whose catalog
 /// "last_modified" changed since the last sync are fetched, 0.5 s apart.
 /// A show with fewer `.strm` files than episodes (one was deleted) is fetched
@@ -493,7 +496,7 @@ async fn sync_series(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize> {
     let d = dirs(st).await?;
     let Some(base) = d.series else { return Ok(0) };
     let x = xtream(st).await?;
-    let rows: Vec<(i64, String, Option<i64>, Option<i64>, i64)> = sqlx::query_as(
+    let rows: Vec<SeriesRow> = sqlx::query_as(
         "SELECT l.series_id, l.folder, l.synced_version, s.added, COALESCE(l.episodes, 0)
          FROM library_series l LEFT JOIN series s ON s.series_id = l.series_id",
     )
