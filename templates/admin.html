@@ -5,7 +5,20 @@
 {% if !message.is_empty() %}<div class="msg ok">{{ message }}</div>{% endif %}
 {% if !error.is_empty() %}<div class="msg err">{{ error }}</div>{% endif %}
 
-<h2>Provider account</h2>
+<nav class="jump">
+  <a href="#account">Provider account</a><a href="#access">Access</a>
+  {% for (step, title, rows) in sections %}<a href="#s{{ step }}">{{ title.trim_end_matches(" (optional)") }}</a>{% endfor %}
+  <a href="#notify">Notifications</a><a href="#credentials">Credentials</a><a href="#adminpw">Admin password</a><a href="#playlistpw">Playlist password</a>
+</nav>
+<style>
+.jump{display:flex;flex-wrap:wrap;gap:.4rem;margin:0 0 1rem;position:sticky;top:0;z-index:4;background:var(--bg);padding:.5rem 0}
+.jump a{padding:.25rem .7rem;border:1px solid var(--line);border-radius:999px;color:var(--text);text-decoration:none;font-size:.88rem}
+.jump a:hover{border-color:#7cc4ff;color:#7cc4ff}
+h2[id],.card[id]{scroll-margin-top:4.5rem}
+@media(max-width:700px){.jump{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.jump a{white-space:nowrap}}
+</style>
+
+<h2 id="account">Provider account</h2>
 <div class="card">
   {% match account %}
   {% when Some(a) %}
@@ -22,7 +35,7 @@
   <form method="post" action="/admin/account/check" class="actions"><span class="help">Warns on the dashboard {{ warn_days }} days before the end date.</span><button class="btn secondary" type="submit">Check now</button></form>
 </div>
 
-<h2>Access</h2>
+<h2 id="access">Access</h2>
 <div class="card">
   <table>
     <tr><td>Guests without login from</td><td>{{ access.0 }}</td></tr>
@@ -34,13 +47,17 @@
 
 <h2>Settings</h2>
 {% for (step, title, rows) in sections %}
-<div class="card">
+<div class="card" id="s{{ step }}">
   <div class="actions" style="margin-top:0"><strong>{{ title }}</strong><a class="btn secondary" href="/admin/settings/{{ step }}">Edit</a></div>
   <table>{% for (k, v) in rows %}<tr><td>{{ k }}</td><td>{{ v }}</td></tr>{% endfor %}</table>
 </div>
 {% endfor %}
+<div class="card" id="notify">
+  <div class="actions" style="margin-top:0"><strong>Notifications (optional)</strong><a class="btn secondary" href="/admin/notifications">Edit</a></div>
+  <table>{% for (k, v) in notify %}<tr><td>{{ k }}</td><td>{{ v }}</td></tr>{% endfor %}</table>
+</div>
 
-<h2>Stored credentials</h2>
+<h2 id="credentials">Stored credentials</h2>
 {% if credentials.is_empty() %}
 <form method="post" action="/admin/credentials" class="card" autocomplete="off">
   <p>Credentials are stored encrypted. Enter the admin password to show them.</p>
@@ -55,7 +72,7 @@
 </div>
 {% endif %}
 
-<h2>Change admin password</h2>
+<h2 id="adminpw">Change admin password</h2>
 <form method="post" action="/admin/password" class="card" autocomplete="off">
   <label for="a_cur">Current admin password</label><input type="password" id="a_cur" name="current" autocomplete="current-password">
   <label for="a_new">New admin password</label><input type="password" id="a_new" name="new" autocomplete="new-password">
@@ -64,7 +81,7 @@
   <div class="actions"><span></span><button class="btn" type="submit">Change</button></div>
 </form>
 
-<h2>Playlist password</h2>
+<h2 id="playlistpw">Playlist password</h2>
 {% if !playlist_password_set %}<div class="msg err">No playlist password set: playlist downloads are off until you set one.</div>{% endif %}
 <form method="post" action="/admin/playlist-password" class="card" autocomplete="off">
   <label for="p_cur">Current admin password</label><input type="password" id="p_cur" name="current" autocomplete="current-password">

@@ -165,6 +165,14 @@ pub async fn check(st: &AppState) -> anyhow::Result<()> {
         Ok(Err(e)) => a.error = e,
         Err(_) => a.error = "no answer within 20 seconds".into(),
     }
+    if !a.error.is_empty() {
+        crate::notify::problem(
+            st,
+            "provider",
+            &format!("The provider check failed: {}", a.error),
+        )
+        .await;
+    }
     if a.checked == 0 {
         a.checked = now_secs();
     }

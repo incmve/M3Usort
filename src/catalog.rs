@@ -348,6 +348,7 @@ pub async fn refresh(st: &AppState) -> anyhow::Result<String> {
         Ok(msg)
     } else {
         tracing::error!("catalog refresh failed: {msg}");
+        crate::notify::problem(st, "catalog", &format!("Catalog refresh failed: {msg}")).await;
         anyhow::bail!(msg)
     }
 }
@@ -408,6 +409,9 @@ pub fn spawn_scheduler(st: AppState) {
             }
             if let Err(e) = crate::backup::maybe_run_daily(&st).await {
                 tracing::warn!("backup scheduler: {e:#}");
+            }
+            if let Err(e) = crate::notify::tick(&st).await {
+                tracing::warn!("notifications: {e:#}");
             }
             tokio::time::sleep(Duration::from_secs(60)).await;
         }

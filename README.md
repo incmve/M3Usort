@@ -85,6 +85,7 @@ apikey = "<generate with: docker run --rm qmcgaw/gluetun genkey>"
 ## More
 
 - Design and milestones: [docs/DESIGN.md](docs/DESIGN.md)
+- Notifications (Telegram, Home Assistant): [docs/NOTIFICATIONS.md](docs/NOTIFICATIONS.md)
 - Versions and the update check: [docs/RELEASING.md](docs/RELEASING.md)
 - Development: `cargo test`, `cargo clippy --all-targets -- -D warnings`, and
   `M3USORT_DATA_DIR=./dev-data M3USORT_PORT=5099 cargo run`

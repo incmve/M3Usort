@@ -2,6 +2,12 @@
 
 Each version's section becomes the text of its GitHub release.
 
+## 3.2.0
+
+- **Notifications** to Telegram and/or Home Assistant (Admin → Notifications): Wanted found (with poster), a daily summary of everything new, update available, subscription expires soon, and problems (the same problem at most once a day). Each can be switched off.
+- Admin page: a row of links at the top to jump to each section.
+- The `:beta` image shows "beta" in the footer and tells you when a newer beta build is ready.
+
 ## 3.1.0
 
 - New **Live TV** page: watch the channels of your playlist in the browser. Same groups and order as the playlist; search; shows how many provider connections are in use. Guests can watch too (switch that off on the Playlist page). Every viewer uses one provider connection.

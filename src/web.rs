@@ -153,6 +153,7 @@ pub fn app_router(state: AppState) -> Router {
         .route("/password", post(change_admin_password))
         .route("/playlist-password", post(change_playlist_password))
         .route("/credentials", post(show_credentials))
+        .route("/notifications", get(notify_page).post(notify_save))
         .route("/api/secret", post(reveal_secret))
         .route(
             "/settings/{step}",
@@ -1860,6 +1861,7 @@ struct AdminTpl {
     message: String,
     error: String,
     sections: Vec<Section>,
+    notify: Vec<(String, String)>,
     credentials: Vec<(String, String)>,
     playlist_password_set: bool,
     account: Option<crate::account::View>,
@@ -2063,6 +2065,7 @@ async fn admin_render(
         message,
         error,
         sections,
+        notify: notify_rows(st).await,
         credentials,
         playlist_password_set,
         account: crate::account::view(&st.db).await,
@@ -2073,6 +2076,195 @@ async fn admin_render(
             (g, p, client.to_string(), ok)
         },
     })
+}
+
+// ------------------------------------------------------------------ notifications
+
+fn onoff(b: bool) -> &'static str {
+    if b { "On" } else { "Off" }
+}
+
+async fn notify_rows(st: &AppState) -> Vec<(String, String)> {
+    let c = crate::notify::config(st).await;
+    let tg = if c.telegram() {
+        format!("On · chat “{}”", c.tg_chat_name)
+    } else if !c.tg_token.is_empty() {
+        "Token set, no chat yet".into()
+    } else {
+        "Not used".into()
+    };
+    let ha = if c.ha_url.is_empty() {
+        "Not used".into()
+    } else {
+        format!("On · {}", short_url(&c.ha_url))
+    };
+    vec![
+        ("Telegram".into(), tg),
+        ("Home Assistant".into(), ha),
+        ("Wanted found".into(), onoff(c.ev_wanted).into()),
+        (
+            "Daily summary".into(),
+            if c.ev_summary {
+                format!("On at {} · only when something is new", c.summary_time)
+            } else {
+                "Off".into()
+            },
+        ),
+        ("Update available".into(), onoff(c.ev_update).into()),
+        (
+            "Subscription expires soon".into(),
+            onoff(c.ev_expiry).into(),
+        ),
+        ("Something failed".into(), onoff(c.ev_fail).into()),
+    ]
+}
+
+/// The webhook id is a secret of sorts: show only its start.
+fn short_url(u: &str) -> String {
+    match u.rsplit_once('/') {
+        Some((head, id)) if id.len() > 6 => format!(
+            "{head}/{}…",
+            &id[..id.char_indices().nth(4).map_or(id.len(), |(i, _)| i)]
+        ),
+        _ => u.to_string(),
+    }
+}
+
+#[derive(Template)]
+#[template(path = "notifications.html")]
+struct NotifyTpl {
+    page: Page,
+    message: String,
+    error: String,
+    token_set: bool,
+    chat: String,
+    chat_name: String,
+    ha_url: String,
+    ev_wanted: bool,
+    ev_summary: bool,
+    summary_time: String,
+    ev_update: bool,
+    ev_expiry: bool,
+    ev_fail: bool,
+    times: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct NotifyQuery {
+    msg: Option<String>,
+    err: Option<String>,
+}
+
+async fn notify_page(State(st): State<AppState>, Query(q): Query<NotifyQuery>) -> Response {
+    let c = crate::notify::config(&st).await;
+    render(NotifyTpl {
+        page: Page::admin("Notifications"),
+        message: q.msg.unwrap_or_default(),
+        error: q.err.unwrap_or_default(),
+        token_set: !c.tg_token.is_empty(),
+        chat: c.tg_chat,
+        chat_name: c.tg_chat_name,
+        ha_url: c.ha_url,
+        ev_wanted: c.ev_wanted,
+        ev_summary: c.ev_summary,
+        summary_time: c.summary_time,
+        ev_update: c.ev_update,
+        ev_expiry: c.ev_expiry,
+        ev_fail: c.ev_fail,
+        times: (0..24).map(|h| format!("{h:02}:00")).collect(),
+    })
+}
+
+const NOTIFY_PAGE: &str = "/admin/notifications";
+
+/// Save, and run the button that was pressed: save | find | test.
+async fn notify_save(State(st): State<AppState>, body: String) -> Response {
+    use crate::notify as n;
+    let action = form_value(&body, "action");
+    let token = form_value(&body, "telegram_token").trim().to_string();
+    if !token.is_empty()
+        && let Err(e) = s::set_secret(&st.db, &st.key, s::SECRET_TELEGRAM_TOKEN, &token).await
+    {
+        return redirect_with_err(NOTIFY_PAGE, &format!("Could not save: {e}"));
+    }
+    if form_value(&body, "tg_remove") == "1" {
+        let _ = s::delete_secret(&st.db, s::SECRET_TELEGRAM_TOKEN).await;
+        let _ = s::set(&st.db, n::TG_CHAT, "").await;
+        let _ = s::set(&st.db, n::TG_CHAT_NAME, "").await;
+    }
+    let ha = form_value(&body, "ha_url").trim().to_string();
+    if !ha.is_empty() && !(ha.starts_with("http://") || ha.starts_with("https://")) {
+        return redirect_with_err(
+            NOTIFY_PAGE,
+            "The webhook URL must start with http:// or https://",
+        );
+    }
+    let time = form_value(&body, "summary_time");
+    let time = if time.len() == 5 {
+        time
+    } else {
+        n::DEFAULT_SUMMARY_TIME.to_string()
+    };
+    let flag = |k: &str| {
+        if form_value(&body, k) == "1" {
+            "1"
+        } else {
+            "0"
+        }
+    };
+    for (k, v) in [
+        (n::HA_URL, ha.as_str()),
+        (n::EV_WANTED, flag("ev_wanted")),
+        (n::EV_SUMMARY, flag("ev_summary")),
+        (n::SUMMARY_TIME, time.as_str()),
+        (n::EV_UPDATE, flag("ev_update")),
+        (n::EV_EXPIRY, flag("ev_expiry")),
+        (n::EV_FAIL, flag("ev_fail")),
+    ] {
+        if let Err(e) = s::set(&st.db, k, v).await {
+            return redirect_with_err(NOTIFY_PAGE, &format!("Could not save: {e}"));
+        }
+    }
+    let cfg = n::config(&st).await;
+    match action.as_str() {
+        "find" => {
+            if cfg.tg_token.is_empty() {
+                return redirect_with_err(NOTIFY_PAGE, "Fill in the bot token first.");
+            }
+            match n::find_chat(&cfg.tg_token).await {
+                Ok((id, name)) => {
+                    let _ = s::set(&st.db, n::TG_CHAT, &id).await;
+                    let _ = s::set(&st.db, n::TG_CHAT_NAME, &name).await;
+                    redirect_with_msg(
+                        NOTIFY_PAGE,
+                        &format!("Chat found: {name}. Press “Save & send test” to check."),
+                    )
+                }
+                Err(e) => redirect_with_err(NOTIFY_PAGE, &e),
+            }
+        }
+        "test" => {
+            if !cfg.any_channel() {
+                return redirect_with_err(
+                    NOTIFY_PAGE,
+                    "Nothing to test: set up Telegram (token and chat) or a Home Assistant webhook.",
+                );
+            }
+            let results = n::send(&cfg, &n::test_note()).await;
+            let (ok, bad): (Vec<_>, Vec<_>) = results.into_iter().partition(|r| r.is_ok());
+            let ok: Vec<String> = ok.into_iter().filter_map(Result::ok).collect();
+            let bad: Vec<String> = bad.into_iter().filter_map(Result::err).collect();
+            if bad.is_empty() {
+                redirect_with_msg(NOTIFY_PAGE, &ok.join(" · "))
+            } else {
+                redirect_with_err(
+                    NOTIFY_PAGE,
+                    &ok.into_iter().chain(bad).collect::<Vec<_>>().join(" · "),
+                )
+            }
+        }
+        _ => redirect_with_msg(NOTIFY_PAGE, "Saved."),
+    }
 }
 
 async fn account_check(State(st): State<AppState>) -> Response {

@@ -14,6 +14,7 @@ mod jellyfin;
 mod library;
 mod localtime;
 mod logfile;
+mod notify;
 mod playlist;
 mod pyimport;
 mod pymigrate;
@@ -221,6 +222,7 @@ async fn start_app(
     update: version::SharedStatus,
 ) -> anyhow::Result<axum::Router> {
     tmdbmatch::ensure_table(&pool).await?;
+    notify::ensure_tables(&pool).await?;
     let state = web::AppState::new(pool, key, update).await?;
     catalog::spawn_scheduler(state.clone());
     Ok(web::app_router(state))

@@ -374,20 +374,31 @@ fn snippet(body: &str) -> String {
 }
 
 /// Write the episodes that are missing (or all, with overwrite). Returns files written.
+/// Writes missing (or, with `overwrite`, all) episode files. `new` collects the
+/// codes ("S01E02") of files that did not exist yet.
 async fn write_episodes(
     dir: &Path,
     folder: &str,
     eps: &[Episode],
     x: &Xtream,
     overwrite: bool,
+    mut new: Option<&mut Vec<String>>,
 ) -> anyhow::Result<usize> {
     tokio::fs::create_dir_all(dir).await?;
     let mut written = 0;
+    let mut seen = HashSet::new();
     for e in eps {
         let file = dir.join(episode_file(folder, e));
-        if overwrite || !file.exists() {
+        let existed = file.exists();
+        if overwrite || !existed {
             write_strm(&file, &episode_url(x, &e.id)).await?;
             written += 1;
+            if !existed
+                && seen.insert((e.season, e.episode))
+                && let Some(v) = new.as_deref_mut()
+            {
+                v.push(format!("S{:02}E{:02}", e.season, e.episode));
+            }
         }
     }
     if written > 0 {
@@ -421,8 +432,15 @@ pub async fn add_series(
     };
     ensure_no_video(&base.join(&folder)).await?;
     let eps = fetch_episodes(st, &x, series_id).await?;
-    let written =
-        write_episodes(&base.join(&folder), &folder, &eps, &x, d.overwrite_series).await?;
+    let written = write_episodes(
+        &base.join(&folder),
+        &folder,
+        &eps,
+        &x,
+        d.overwrite_series,
+        None,
+    )
+    .await?;
     sqlx::query(
         "INSERT INTO library_series (series_id, folder, added_at, via, synced_version, last_sync, episodes, last_error)
          VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
@@ -516,6 +534,8 @@ async fn sync_series(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize> {
             continue;
         }
         let has_files = dir.is_dir();
+        // New at the provider (not just files to put back): goes in the daily summary.
+        let changed = gone || synced != Some(current);
         if !gone && synced == Some(current) && has_files {
             let present = count_strm(&dir).await as i64;
             if present >= episodes {
@@ -559,7 +579,19 @@ async fn sync_series(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize> {
         }
         match result {
             Ok((used_id, eps)) => {
-                let n = write_episodes(&dir, &folder, &eps, &x, d.overwrite_series).await?;
+                let mut new_codes = Vec::new();
+                let n = write_episodes(
+                    &dir,
+                    &folder,
+                    &eps,
+                    &x,
+                    d.overwrite_series,
+                    Some(&mut new_codes),
+                )
+                .await?;
+                if changed && has_files && !new_codes.is_empty() {
+                    crate::notify::record_episodes(&st.db, &folder, &new_codes).await;
+                }
                 written += n;
                 if n > 0 {
                     log.episodes += n;
@@ -911,6 +943,7 @@ async fn process_wanted(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize
             ));
         } else if !matches.is_empty() {
             let mut names = Vec::new();
+            let mut ids = Vec::new();
             for (item_id, name) in &matches {
                 let r = if is_movie {
                     add_movie(st, *item_id, "wanted").await.map(|_| 1)
@@ -923,6 +956,7 @@ async fn process_wanted(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize
                     Ok(n) => {
                         written += n;
                         names.push(name.clone());
+                        ids.push(*item_id);
                     }
                     Err(e) => tracing::warn!("wanted '{term}' → '{name}': {e:#}"),
                 }
@@ -938,6 +972,7 @@ async fn process_wanted(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize
                 .execute(&st.db)
                 .await?;
                 tracing::info!("wanted '{term}' found: {}", names.join(", "));
+                crate::notify::wanted_found(st, &term, is_movie, &ids, &names).await;
                 log.wanted_found.push(term.clone());
                 continue;
             }
@@ -997,6 +1032,7 @@ pub async fn run_vod_job(st: &AppState) -> anyhow::Result<String> {
         Ok(format!("{written} file(s) written; {msg}"))
     } else {
         tracing::error!("VOD job failed: {msg}");
+        crate::notify::problem(st, "vod", &format!("Library run failed: {msg}")).await;
         anyhow::bail!(msg)
     }
 }

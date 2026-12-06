@@ -131,6 +131,7 @@ pub async fn refresh(st: &AppState) -> anyhow::Result<String> {
         Ok(msg)
     } else {
         tracing::error!("playlist download failed: {msg}");
+        crate::notify::problem(st, "playlist", &format!("Playlist download failed: {msg}")).await;
         anyhow::bail!(msg)
     }
 }

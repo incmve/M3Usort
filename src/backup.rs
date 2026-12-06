@@ -181,6 +181,7 @@ pub async fn run(st: &AppState, why: &str) -> Last {
         );
     } else {
         tracing::warn!("backup ({why}): {} {}", last.message, last.smb);
+        crate::notify::problem(st, "backup", &format!("{} {}", last.message, last.smb)).await;
     }
     if let Ok(json) = serde_json::to_string(&last) {
         let _ = s::set(&st.db, LAST_KEY, &json).await;
