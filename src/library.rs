@@ -435,7 +435,7 @@ pub async fn add_series(
     .bind(via)
     .bind(version)
     .bind(now_secs())
-    .bind(eps.len() as i64)
+    .bind(episode_files(&eps))
     .execute(&st.db)
     .await?;
     let msg = if written == 0 {
@@ -458,14 +458,43 @@ async fn existing_series_folder(st: &AppState, series_id: i64) -> anyhow::Result
     )
 }
 
+/// Number of `.strm` files directly in a show folder.
+/// Episode files a show should have: one per season/episode number (a provider
+/// sometimes lists the same episode twice; both go to the same file).
+fn episode_files(eps: &[Episode]) -> i64 {
+    eps.iter()
+        .map(|e| (e.season, e.episode))
+        .collect::<HashSet<_>>()
+        .len() as i64
+}
+
+async fn count_strm(dir: &Path) -> usize {
+    let Ok(mut rd) = tokio::fs::read_dir(dir).await else {
+        return 0;
+    };
+    let mut n = 0;
+    while let Ok(Some(e)) = rd.next_entry().await {
+        if e.file_name()
+            .to_string_lossy()
+            .to_lowercase()
+            .ends_with(".strm")
+        {
+            n += 1;
+        }
+    }
+    n
+}
+
 /// New episodes for every series in the library. Only series whose catalog
 /// "last_modified" changed since the last sync are fetched, 0.5 s apart.
+/// A show with fewer `.strm` files than episodes (one was deleted) is fetched
+/// too, and only the missing files are written back.
 async fn sync_series(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize> {
     let d = dirs(st).await?;
     let Some(base) = d.series else { return Ok(0) };
     let x = xtream(st).await?;
-    let rows: Vec<(i64, String, Option<i64>, Option<i64>)> = sqlx::query_as(
-        "SELECT l.series_id, l.folder, l.synced_version, s.added
+    let rows: Vec<(i64, String, Option<i64>, Option<i64>, i64)> = sqlx::query_as(
+        "SELECT l.series_id, l.folder, l.synced_version, s.added, COALESCE(l.episodes, 0)
          FROM library_series l LEFT JOIN series s ON s.series_id = l.series_id",
     )
     .fetch_all(&st.db)
@@ -474,7 +503,7 @@ async fn sync_series(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize> {
     let mut calls = 0;
     let mut alt_index: Option<NameIndex> = None; // built only when needed
     let mut in_library: HashSet<i64> = rows.iter().map(|r| r.0).collect();
-    for (id, folder, synced, current) in rows {
+    for (id, folder, synced, current, episodes) in rows {
         // Gone from the catalog: still try (other entries with the same name may work).
         let gone = current.is_none();
         let current = current.unwrap_or(0);
@@ -485,7 +514,14 @@ async fn sync_series(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize> {
         }
         let has_files = dir.is_dir();
         if !gone && synced == Some(current) && has_files {
-            continue; // unchanged at the provider and folder still there
+            let present = count_strm(&dir).await as i64;
+            if present >= episodes {
+                continue; // unchanged at the provider and all episode files there
+            }
+            tracing::info!(
+                "{folder}: {} episode file(s) missing, putting them back",
+                episodes - present
+            );
         }
         if calls > 0 {
             tokio::time::sleep(SERIES_CALL_DELAY).await;
@@ -546,7 +582,7 @@ async fn sync_series(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize> {
                 .bind(used_id)
                 .bind(version.unwrap_or(current))
                 .bind(now_secs())
-                .bind(eps.len() as i64)
+                .bind(episode_files(&eps))
                 .bind(id)
                 .execute(&st.db)
                 .await?;
