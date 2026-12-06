@@ -3,8 +3,9 @@
 {% block footclass %} class="wide"{% endblock %}
 {% block content %}
 {% match update_banner %}
-  {% when Some((latest, url)) %}
-    <div class="msg ok">Update available: <strong>{{ latest }}</strong>. <a href="{{ url }}">Changelog</a></div>
+  {% when Some((beta, latest, url)) %}
+    {% if beta %}<div class="msg ok">New beta build available (<strong>{{ latest }}</strong>). <a href="{{ url }}">Changes</a></div>
+    {% else %}<div class="msg ok">Update available: <strong>{{ latest }}</strong>. <a href="{{ url }}">Changelog</a></div>{% endif %}
   {% when None %}
 {% endmatch %}
 {% if !message.is_empty() %}<div class="msg ok">{{ message }}</div>{% endif %}

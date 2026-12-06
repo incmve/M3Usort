@@ -1,5 +1,8 @@
 //! Version info and the update check.
 //!
+//! A `:beta` image (channel baked in by CI) instead asks for the newest
+//! successful build of the beta branch and reports a different commit.
+//!
 //! The update check asks GitHub for releases of this repo tagged `vX.Y.Z` (e.g.
 //! `v1.0.0`) and ignores other tags. It only reports; it never updates anything. Unauthenticated GitHub API
 //! calls are limited to 60 per hour per IP, so it checks once at start (after a
@@ -19,6 +22,21 @@ pub const COMMIT: &str = match option_env!("M3USORT_GIT_SHA") {
     None => "dev",
 };
 
+/// Image channel, baked in by CI (`M3USORT_CHANNEL`): "beta" for the beta image,
+/// "latest" otherwise (also for local builds).
+pub const CHANNEL: &str = match option_env!("M3USORT_CHANNEL") {
+    Some(s) => s,
+    None => "latest",
+};
+
+pub fn is_beta() -> bool {
+    CHANNEL.eq_ignore_ascii_case("beta")
+}
+
+/// Newest successful CI run of the beta branch: its image is on the registries.
+const BETA_RUNS_URL: &str = "https://api.github.com/repos/incmve/M3Usort/actions/runs?branch=beta&status=success&per_page=1";
+const COMPARE_URL: &str = "https://github.com/incmve/M3Usort/compare";
+
 const RELEASES_URL: &str = "https://api.github.com/repos/incmve/M3Usort/releases?per_page=30";
 const TAG_PREFIX: &str = "v";
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(30);
@@ -29,12 +47,18 @@ pub fn short_commit() -> &'static str {
 }
 
 pub fn version_line() -> String {
-    format!("m3usort {VERSION} ({})", short_commit())
+    if is_beta() {
+        format!("m3usort {VERSION} beta ({})", short_commit())
+    } else {
+        format!("m3usort {VERSION} ({})", short_commit())
+    }
 }
 
 #[derive(Clone, Default, Serialize)]
 pub struct UpdateStatus {
     pub enabled: bool,
+    /// Beta image: `latest` is a short commit, `release_url` a compare link.
+    pub beta: bool,
     pub latest: Option<String>,
     pub update_available: bool,
     pub release_url: Option<String>,
@@ -68,6 +92,7 @@ pub fn spawn_checker() -> SharedStatus {
     let enabled = enabled_from_env();
     let status: SharedStatus = Arc::new(RwLock::new(UpdateStatus {
         enabled,
+        beta: is_beta(),
         ..Default::default()
     }));
     if !enabled {
@@ -87,6 +112,9 @@ pub fn spawn_checker() -> SharedStatus {
 
 /// One check against GitHub; the result goes into `status`.
 async fn run_check(status: &SharedStatus) {
+    if is_beta() {
+        return run_beta_check(status).await;
+    }
     let result = check_once().await;
     let mut s = status.write().await;
     s.checked_at = Some(now_utc());
@@ -115,6 +143,63 @@ async fn run_check(status: &SharedStatus) {
     }
 }
 
+#[derive(Deserialize)]
+struct Runs {
+    workflow_runs: Vec<Run>,
+}
+
+#[derive(Deserialize)]
+struct Run {
+    head_sha: String,
+}
+
+/// Beta: is there a newer beta image than the commit we run?
+async fn run_beta_check(status: &SharedStatus) {
+    let result = async {
+        let runs: Runs = github_client()?
+            .get(BETA_RUNS_URL)
+            .header("Accept", "application/vnd.github+json")
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        anyhow::Ok(runs.workflow_runs.into_iter().next().map(|r| r.head_sha))
+    }
+    .await;
+    let mut s = status.write().await;
+    s.checked_at = Some(now_utc());
+    match result {
+        Ok(Some(sha)) => {
+            s.error = None;
+            // A local build ("dev") can't be compared.
+            s.update_available = COMMIT != "dev" && !sha.eq_ignore_ascii_case(COMMIT);
+            if s.update_available {
+                info!(
+                    "new beta build available: {} -> {}",
+                    short_commit(),
+                    &sha[..7.min(sha.len())]
+                );
+            }
+            s.release_url = Some(format!("{COMPARE_URL}/{COMMIT}...{sha}"));
+            s.latest = Some(sha.chars().take(7).collect());
+        }
+        Ok(None) => debug!("no successful beta build found"),
+        Err(e) => {
+            warn!("beta update check failed: {e:#}");
+            s.error = Some(format!("{e:#}"));
+        }
+    }
+}
+
+fn github_client() -> anyhow::Result<reqwest::Client> {
+    Ok(reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        // GitHub's API rejects requests without a User-Agent.
+        .user_agent(format!("m3usort/{VERSION}"))
+        .build()?)
+}
+
 /// Least time between two checks started from the page (anyone can click; this
 /// keeps far below GitHub's 60 calls per hour).
 const MANUAL_COOLDOWN_SECS: i64 = 60;
@@ -138,11 +223,7 @@ pub async fn check_now(status: &SharedStatus) -> UpdateStatus {
 }
 
 async fn check_once() -> anyhow::Result<Option<(semver::Version, String)>> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        // GitHub's API rejects requests without a User-Agent.
-        .user_agent(format!("m3usort/{VERSION}"))
-        .build()?;
+    let client = github_client()?;
     let releases: Vec<Release> = client
         .get(RELEASES_URL)
         .header("Accept", "application/vnd.github+json")

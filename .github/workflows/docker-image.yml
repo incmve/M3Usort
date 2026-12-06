@@ -99,7 +99,9 @@ jobs:
           context: .
           push: true
           tags: ${{ steps.tags.outputs.tags }}
-          build-args: M3USORT_GIT_SHA=${{ github.sha }}
+          build-args: |
+            M3USORT_GIT_SHA=${{ github.sha }}
+            M3USORT_CHANNEL=${{ github.ref == 'refs/heads/beta' && 'beta' || 'latest' }}
 
   # A release for a pushed tag v1.2.3, or for a new version pushed to main.
   # (A tag made here with the built-in token starts no new build: GitHub's rule

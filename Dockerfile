@@ -18,6 +18,8 @@ COPY templates ./templates
 COPY static ./static
 # Commit shown in the footer and `m3usort version`; set by CI.
 ARG M3USORT_GIT_SHA=dev
+# "beta" for the :beta image (footer, update check); set by CI.
+ARG M3USORT_CHANNEL=latest
 RUN touch src/main.rs && cargo auditable build --release --locked
 
 # ---- runtime ----

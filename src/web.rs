@@ -281,7 +281,7 @@ async fn require_admin(State(st): State<AppState>, req: Request, next: Next) -> 
 #[template(path = "home.html")]
 struct HomeTpl {
     page: Page,
-    update_banner: Option<(String, String)>,
+    update_banner: Option<(bool, String, String)>,
     stats: catalog::Stats,
     running: bool,
     message: String,
@@ -319,7 +319,7 @@ async fn home(
 ) -> Response {
     let u = st.update.read().await.clone();
     let update_banner = match (u.latest, u.release_url) {
-        (Some(latest), Some(url)) if u.update_available => Some((latest, url)),
+        (Some(latest), Some(url)) if u.update_available => Some((u.beta, latest, url)),
         _ => None,
     };
     let stats = match catalog::stats(&st.db).await {
@@ -1691,6 +1691,7 @@ async fn api_version_check(State(st): State<AppState>) -> Response {
     };
     let mut r = Json(serde_json::json!({
         "state": state,
+        "beta": u.beta,
         "latest": u.latest,
         "url": u.release_url,
         "error": u.error,

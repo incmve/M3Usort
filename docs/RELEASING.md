@@ -58,6 +58,11 @@ The old image tag `rust` is no longer published.
 
 - Every 12 hours (first check 30 s after start) the app asks the GitHub API for
   this repo's releases and picks the highest `vX.Y.Z` tag. Other tags are ignored.
+- The `:beta` image (built with `M3USORT_CHANNEL=beta`) shows "beta" in the
+  footer and checks the newest **successful build of the beta branch** instead
+  of releases: "New beta build available (abc1234) · Changes" when it differs
+  from the running commit. Beta is never behind main (all work goes through
+  beta), so it doesn't check releases.
 - Tapping the version in the footer checks right away (anyone can; the app asks
   GitHub at most once a minute, a second tap shows the last result).
 - Pre-releases only count if you are running a pre-release yourself.

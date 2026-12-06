@@ -154,9 +154,10 @@ document.addEventListener('submit', async (ev) => {
     out.innerHTML = ' · checking…';
     try {
       const j = await (await fetch('/api/version/check', {method: 'POST'})).json();
-      if (j.state === 'new') out.innerHTML = ' · <span class="v-new">' + esc(j.latest) + ' available</span> · <a href="' + esc(j.url) + '">Changelog</a>';
+      if (j.state === 'new' && j.beta) out.innerHTML = ' · <span class="v-new">new beta build ' + esc(j.latest) + '</span> · <a href="' + esc(j.url) + '">Changes</a>';
+      else if (j.state === 'new') out.innerHTML = ' · <span class="v-new">' + esc(j.latest) + ' available</span> · <a href="' + esc(j.url) + '">Changelog</a>';
       else if (j.state === 'ok') out.innerHTML = ' · <span class="v-ok">up to date</span>';
-      else if (j.state === 'none') out.innerHTML = ' · no releases yet';
+      else if (j.state === 'none') out.innerHTML = j.beta ? ' · no beta build found' : ' · no releases yet';
       else if (j.state === 'off') out.innerHTML = ' · update check is off (M3USORT_UPDATE_CHECK)';
       else out.innerHTML = ' · <span class="v-bad" title="' + esc(j.error || '') + '">check failed</span>';
     } catch (e) { out.innerHTML = ' · <span class="v-bad" title="' + esc(e) + '">check failed</span>'; }
