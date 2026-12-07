@@ -2087,7 +2087,11 @@ fn onoff(b: bool) -> &'static str {
 async fn notify_rows(st: &AppState) -> Vec<(String, String)> {
     let c = crate::notify::config(st).await;
     let tg = if c.telegram() {
-        format!("On · chat “{}”", c.tg_chat_name)
+        if c.tg_chat_name.is_empty() {
+            format!("On · chat {}", c.tg_chat)
+        } else {
+            format!("On · chat “{}”", c.tg_chat_name)
+        }
     } else if !c.tg_token.is_empty() {
         "Token set, no chat yet".into()
     } else {
@@ -2191,6 +2195,25 @@ async fn notify_save(State(st): State<AppState>, body: String) -> Response {
         let _ = s::delete_secret(&st.db, s::SECRET_TELEGRAM_TOKEN).await;
         let _ = s::set(&st.db, n::TG_CHAT, "").await;
         let _ = s::set(&st.db, n::TG_CHAT_NAME, "").await;
+    }
+    // Chat id typed by hand (Find my chat below may overwrite it).
+    let chat = form_value(&body, "tg_chat").trim().to_string();
+    if !chat.is_empty() && !n::valid_chat(&chat) {
+        return redirect_with_err(
+            NOTIFY_PAGE,
+            "The chat id is a number (groups start with -), or @channelname.",
+        );
+    }
+    if form_value(&body, "tg_remove") != "1" {
+        let old = s::get(&st.db, n::TG_CHAT)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        if chat != old {
+            let _ = s::set(&st.db, n::TG_CHAT, &chat).await;
+            let _ = s::set(&st.db, n::TG_CHAT_NAME, "").await;
+        }
     }
     let ha = form_value(&body, "ha_url").trim().to_string();
     if !ha.is_empty() && !(ha.starts_with("http://") || ha.starts_with("https://")) {

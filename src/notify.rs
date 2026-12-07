@@ -254,8 +254,11 @@ async fn ha_send(url: &str, n: &Note) -> Result<(), String> {
 }
 
 /// "Find my chat": the newest chat that wrote to the bot.
+/// Asks for up to 100 waiting messages (Telegram returns the oldest first) and
+/// takes the last. No offset: that would mark messages as read, and a bot shared
+/// with another program would lose them there.
 pub async fn find_chat(token: &str) -> Result<(String, String), String> {
-    let updates = tg_call(token, "getUpdates", &json!({"limit": 20})).await?;
+    let updates = tg_call(token, "getUpdates", &json!({"limit": 100})).await?;
     let chat = updates
         .as_array()
         .into_iter()
@@ -268,7 +271,12 @@ pub async fn find_chat(token: &str) -> Result<(String, String), String> {
                 .or_else(|| u.get("my_chat_member"))?;
             m.get("chat").cloned()
         })
-        .ok_or("No message found. Send your bot a message in Telegram first, then try again.")?;
+        .ok_or(
+            "No message found. Send your bot a message in Telegram and try again right away. \
+             Is another program (Home Assistant, another project) also using this bot? Then it \
+             reads the messages first: enter your chat id by hand (send any message to \
+             @userinfobot in Telegram to get it), or make a separate bot for M3Usort.",
+        )?;
     let id = chat["id"]
         .as_i64()
         .map(|i| i.to_string())
@@ -604,9 +612,31 @@ async fn maybe_expiry(st: &AppState, cfg: &Config) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A chat id as Telegram takes it: a number (groups are negative) or @channelname.
+pub fn valid_chat(c: &str) -> bool {
+    let c = c.trim();
+    let num = c.strip_prefix('-').unwrap_or(c);
+    (!num.is_empty() && num.chars().all(|ch| ch.is_ascii_digit()))
+        || (c.len() > 1
+            && c.starts_with('@')
+            && c[1..]
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_ids() {
+        for ok in ["482913377", "-1001234567890", "@my_channel"] {
+            assert!(valid_chat(ok), "{ok}");
+        }
+        for bad in ["", "-", "@", "abc", "12 34", "@a-b"] {
+            assert!(!valid_chat(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn summary_only_when_something_new() {

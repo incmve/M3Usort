@@ -9,12 +9,12 @@
   <label for="telegram_token">Bot token</label>
   <input type="password" id="telegram_token" name="telegram_token" autocomplete="new-password"{% if token_set %} placeholder="••••••••" data-stored="1"{% endif %}>
   <p class="help">{% if token_set %}Stored. Leave it as is to keep it, type to replace it.{% else %}Make a bot with @BotFather in Telegram and paste its token here. Empty: no Telegram.{% endif %}</p>
-  <label for="chat">Chat</label>
+  <label for="tg_chat">Chat id</label>
   <div class="row2">
-    <input type="text" id="chat" value="{% if chat.is_empty() %}Not found yet{% else %}{{ chat_name }} ({{ chat }}){% endif %}" readonly>
+    <input type="text" id="tg_chat" name="tg_chat" value="{{ chat }}" placeholder="e.g. 482913377" inputmode="text">
     <button class="btn secondary" type="submit" name="action" value="find">Find my chat</button>
   </div>
-  <p class="help">Send your bot any message in Telegram, then press Find my chat.</p>
+  <p class="help">{% if !chat_name.is_empty() %}Chat: {{ chat_name }}. {% endif %}Send your bot any message in Telegram, then press Find my chat. Bot also used by another program? Type the id here (send any message to @userinfobot to get yours).</p>
   {% if token_set %}<label class="inline"><input type="checkbox" name="tg_remove" value="1"> Remove the Telegram bot token</label>{% endif %}
 
   <hr class="sep">
