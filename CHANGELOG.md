@@ -4,6 +4,7 @@
 
 - **Notifications** to Telegram and/or Home Assistant (Admin → Notifications): Wanted found (with poster), a daily summary of everything new, update available, subscription expires soon, and problems (the same problem at most once a day). Each can be switched off.
 - Admin page: a row of links at the top to jump to each section.
+- Security: serde_json updated to 1.0.157 (RUSTSEC-2026-0649 and -0650).
 - The `:beta` image shows "beta" in the footer and tells you when a newer beta build is ready.
 
 ## 3.1.0
