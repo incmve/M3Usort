@@ -1,7 +1,7 @@
 # Key management
 
-M3Usort stores credentials (proxy login, Jellyfin API key, TMDB API key, SMB
-password) encrypted in its SQLite database. The key that encrypts them is **not**
+M3Usort stores credentials (provider/proxy login, Jellyfin API key, TMDB API key,
+SMB password, Gluetun API key, Telegram bot token) encrypted in its SQLite database. The key that encrypts them is **not**
 in the database. It is the `M3USORT_KEY` line in your `.env`.
 
 | What | Where | Without it |
@@ -12,8 +12,6 @@ in the database. It is the `M3USORT_KEY` line in your `.env`.
 
 The admin password is not encrypted but hashed (Argon2id). It cannot be recovered,
 only reset (see the end of this page).
-
-> Sections marked *(planned)* describe how it will work; they are not in the current build yet.
 
 ## How it works
 
@@ -161,7 +159,8 @@ The admin password stays as it was in the backup.
 ## Viewing stored credentials
 
 Admin → *Stored credentials* → *Show credentials*, after re-entering the admin password.
-The page is sent with `Cache-Control: no-store` and the event is logged.
+The eye button on a stored field in the settings asks for it too and shows only that
+one. The answer is sent with `Cache-Control: no-store` and the event is logged.
 This works because credentials are encrypted, not hashed.
 
 ## Forgotten admin password

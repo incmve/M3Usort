@@ -1,8 +1,8 @@
 # M3Usort (Rust) – design decisions
 
 A new M3Usort, built from scratch. Not a port: same features, new structure.
-The Python version (branches `main`/`beta`/`alpha`) keeps running until this one
-is good enough.
+Since 3.0.0 this is `main`; the Python version is frozen on the `python` branch.
+What changed per version: [CHANGELOG.md](../CHANGELOG.md).
 
 ## Stack
 
@@ -20,14 +20,15 @@ is good enough.
    `Movie/Movie.strm` and `Series/Series SxxEyy.strm`, pointing at the iptv-proxy
    URL with the proxy credentials (by design; not the provider's).
 2. **Single admin, guests by default.** No login for guests. Guests browse and
-   search Movies/Series/New, add titles to the library, refresh the catalog and
-   manage the Wanted list (own page). Library (VOD run, metadata jobs), Live TV
-   playlist and all /admin pages need the admin password.
+   search Movies/Series/New, add titles to the library, refresh the catalog,
+   manage the Wanted list (own page) and watch Live TV (admin can turn that off).
+   Library (VOD run, metadata jobs), Playlist, Jellyfin and all /admin pages need
+   the admin password.
 3. **Trusted networks:** guest access only from `M3USORT_GUEST_NETWORKS`
    (default: private LAN ranges + Tailscale 100.64.0.0/10; via a subnet router Tailscale arrives as LAN). Outside those, a login is required. This never
    skips the admin password. Behind a reverse proxy, only `M3USORT_TRUSTED_PROXIES`
    may set the client IP via `X-Forwarded-For`.
-4. **Dropped:** demo mode (fake Xtream API), Live TV player (for now).
+4. **Dropped:** demo mode (fake Xtream API).
 5. **Secrets:** one `M3USORT_KEY` in `.env`, never in the database. Random key or
    own passphrase (Argon2id), user's choice; short ones get a log warning. See
    [KEY-MANAGEMENT.md](KEY-MANAGEMENT.md).
@@ -64,8 +65,18 @@ is good enough.
 
 9. **Version + update check:** version from `Cargo.toml` plus git commit, shown in
    the footer, `m3usort version` and `/api/version`. The app checks GitHub releases
-   tagged `v*` every 12 h and shows a banner; never auto-updates. Opt out with
-   `M3USORT_UPDATE_CHECK=false`. See [RELEASING.md](RELEASING.md).
+   tagged `v*` every 12 h (the `:beta` image: newer beta builds) and shows a
+   banner; never auto-updates. Opt out with `M3USORT_UPDATE_CHECK=false`. See
+   [RELEASING.md](RELEASING.md).
+10. **Live TV page** (`/live`): the channels of the sorted playlist, played in the
+   browser with mpegts.js (built in). The stream goes through M3Usort, so the
+   provider URL with its login never reaches the browser; only playlist channels
+   can be streamed. No transcoding: Dolby audio (AC3) in Chrome/Firefox, HEVC
+   without hardware support and iOS < 17.1 get a clear message.
+11. **Notifications** (`notify.rs`, Admin → Notifications): Telegram bot and/or a
+   Home Assistant webhook. Wanted found, daily summary, update, subscription
+   expiry, problems (once a day each, logins masked). See
+   [NOTIFICATIONS.md](NOTIFICATIONS.md).
 
 ## Milestones
 
@@ -84,7 +95,8 @@ is good enough.
       Add button on Movies/Series/New; wanted search terms (string/fuzzy as in Python);
       existing folders are adopted by name (exact → case-insensitive → Python's
       normalized name); new episodes via `get_series_info`, only for series whose
-      catalog `last_modified` changed, 0.5 s apart; Jellyfin `/Library/Refresh` after
+      catalog `last_modified` changed or with fewer `.strm` files than episodes
+      (a deleted episode is put back), 0.5 s apart; Jellyfin `/Library/Refresh` after
       new files; VOD scheduler + "Start download now" (5 min cooldown).
       Differences from Python, on purpose: folders with real video files are never
       written into; names with `/` or `\` can't create sub-folders; a string-match term
@@ -100,10 +112,13 @@ is good enough.
       `get_vod_info`/`get_series_info`, then one TMDB details call by id with
       `append_to_response=credits,external_ids` for poster, plot, rating, IMDb id,
       cast, seasons and status). Actor pages and actor-name search.
-      **IDs only, never a name search** (decision Nov 2026: an id is absolute, a
-      search is a guess). `tmdb_source` per item, in order of priority:
+      Ids first: `tmdb_source` per item, in order of priority:
       `list` / `provider` (provider's bulk list or get_*_info) > `jellyfin`
       (ProviderIds.Tmdb of library items, fixed in Jellyfin with Identify).
+      Series without an id (Dec 2026, `tmdbmatch.rs`): TMDB search on exact title
+      plus start date (±1 day) or year → `search`; title only when TMDB has exactly
+      one show with that name → `title` (can be switched off and cleared under
+      Library). Movies stay ids only.
       Titles without an id keep the provider's poster, plot and rating.
       Daily jobs at local time (`TZ`): "TMDB ID enrichment" (provider, at most 1
       request/s counted from the start of the previous one, one at a time; skips a
@@ -138,7 +153,8 @@ is good enough.
       real video files from its browser; this one can't.
       Backups: see 7 above; settings step 7 (also in the wizard); tested against
       Samba 4.19 (login, folder creation, write, retention).
-      Subscription: get_user_info every 6 h; dashboard card and warning from 30 days.
+      Subscription: get_user_info every 6 h; dashboard card and warning from 30 days;
+      connections in use fresh on the dashboard (at most one provider call per 30 s).
 - [x] **8. Trusted networks + Python import:**
       - [x] Guest access limited to configured networks (`access.rs`): outermost
         layer resolves the real client (X-Forwarded-For only from trusted proxies)
@@ -167,6 +183,3 @@ is good enough.
         app stops with a page that explains it. Guide: docs/MOVING-FROM-PYTHON.md.
       - [x] Wizard step 1: tick "M3USORT_KEY stored outside this server" to continue.
 
-### Nice to have
-
-- Live TV player in the browser.

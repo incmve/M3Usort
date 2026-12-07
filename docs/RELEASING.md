@@ -10,7 +10,7 @@ Shown in the page footer, in the log at start, with `m3usort version`, and as JS
 
 ```
 GET /api/version
-{"version":"3.0.0","commit":"b83609d…","enabled":true,"latest":"3.1.0",
+{"version":"3.0.0","commit":"b83609d…","enabled":true,"beta":false,"latest":"3.1.0",
  "update_available":true,"release_url":"https://github.com/…","checked_at":"…","error":null}
 ```
 
@@ -24,7 +24,7 @@ GET /api/version
 | `incmve/m3usort:python` | The frozen Python version (2.0.6), never changes |
 
 Every tag is also on GitHub's registry: `ghcr.io/incmve/m3usort:<tag>`.
-The Python tags `alpha` and `beta` are no longer built.
+The Python tag `alpha` is no longer built; `beta` is now the Rust beta.
 
 ## Version numbers
 

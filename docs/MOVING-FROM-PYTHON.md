@@ -43,7 +43,7 @@ port changes if you use a new one. They are converted to the new format at first
 
 ## 3. Test, then switch
 
-1. Check Movies, Series, Live TV and your library in the new version.
+1. Check Movies, Series, the Playlist and your library in the new version.
 2. Point your players at the new port, or give the new version the old port once the
    Python one is stopped.
 3. Stop the Python container. Keep its folder until you're sure; going back is just
