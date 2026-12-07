@@ -436,12 +436,16 @@ async fn maybe_summary(st: &AppState, cfg: &Config) -> anyhow::Result<()> {
             .bind(since)
             .fetch_all(&st.db)
             .await?;
-    let wanted: Vec<String> = sqlx::query_scalar(
+    // found_names holds the titles of one term joined with " | ".
+    let wanted: Vec<String> = sqlx::query_scalar::<_, String>(
         "SELECT COALESCE(found_names, term) FROM wanted WHERE found_at >= ? ORDER BY found_at",
     )
     .bind(since)
     .fetch_all(&st.db)
-    .await?;
+    .await?
+    .iter()
+    .flat_map(|n| n.split(" | ").map(str::to_string).collect::<Vec<_>>())
+    .collect();
     let Some((html, plain)) = summary_text(&movies, &series, &eps, &wanted) else {
         return Ok(()); // nothing new: no message
     };
@@ -523,6 +527,7 @@ fn summary_text(
     if !wanted.is_empty() {
         lines.push(("Wanted found".into(), list(wanted)));
     }
+    // An empty line between the parts (movies, series, episodes, wanted).
     let html = std::iter::once("📺 <b>New in the last 24 hours</b>".to_string())
         .chain(
             lines
@@ -530,12 +535,12 @@ fn summary_text(
                 .map(|(k, v)| format!("<b>{}</b>: {}", esc(k), esc(v))),
         )
         .collect::<Vec<_>>()
-        .join("\n");
+        .join("\n\n");
     let plain = lines
         .iter()
         .map(|(k, v)| format!("{k}: {v}"))
         .collect::<Vec<_>>()
-        .join("\n");
+        .join("\n\n");
     Some((html, plain))
 }
 
@@ -567,7 +572,7 @@ async fn maybe_update(st: &AppState, cfg: &Config) -> anyhow::Result<()> {
             "{head}\nYou run {}.\n<a href=\"{}\">{}</a>",
             esc(crate::version::VERSION),
             esc(&url),
-            if u.beta { "Changes" } else { "Changelog" }
+            "Changelog"
         ),
         plain: format!("{plain}. {url}"),
         poster: None,
@@ -649,7 +654,7 @@ mod tests {
         let (html, plain) = summary_text(&["Dune (2021)".into()], &[], &eps, &[]).unwrap();
         assert!(plain.contains("Movies (1): Dune (2021)"));
         assert!(plain.contains("Episodes (5): Bitterzoet S03E04–S03E07 (4), Flikken S19E01"));
-        assert!(html.starts_with("📺 <b>New in the last 24 hours</b>"));
+        assert!(html.starts_with("📺 <b>New in the last 24 hours</b>\n\n<b>Movies"));
     }
 
     #[test]

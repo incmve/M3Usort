@@ -35,7 +35,8 @@ pub fn is_beta() -> bool {
 
 /// Newest successful CI run of the beta branch: its image is on the registries.
 const BETA_RUNS_URL: &str = "https://api.github.com/repos/incmve/M3Usort/actions/runs?branch=beta&status=success&per_page=1";
-const COMPARE_URL: &str = "https://github.com/incmve/M3Usort/compare";
+/// The changelog as it is on the beta branch (what the new beta build brings).
+const BETA_CHANGELOG_URL: &str = "https://github.com/incmve/M3Usort/blob/beta/CHANGELOG.md";
 
 const RELEASES_URL: &str = "https://api.github.com/repos/incmve/M3Usort/releases?per_page=30";
 const TAG_PREFIX: &str = "v";
@@ -57,7 +58,7 @@ pub fn version_line() -> String {
 #[derive(Clone, Default, Serialize)]
 pub struct UpdateStatus {
     pub enabled: bool,
-    /// Beta image: `latest` is a short commit, `release_url` a compare link.
+    /// Beta image: `latest` is a short commit, `release_url` the beta changelog.
     pub beta: bool,
     pub latest: Option<String>,
     pub update_available: bool,
@@ -181,7 +182,7 @@ async fn run_beta_check(status: &SharedStatus) {
                     &sha[..7.min(sha.len())]
                 );
             }
-            s.release_url = Some(format!("{COMPARE_URL}/{COMMIT}...{sha}"));
+            s.release_url = Some(BETA_CHANGELOG_URL.to_string());
             s.latest = Some(sha.chars().take(7).collect());
         }
         Ok(None) => debug!("no successful beta build found"),

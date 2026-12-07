@@ -154,7 +154,7 @@ document.addEventListener('submit', async (ev) => {
     out.innerHTML = ' · checking…';
     try {
       const j = await (await fetch('/api/version/check', {method: 'POST'})).json();
-      if (j.state === 'new' && j.beta) out.innerHTML = ' · <span class="v-new">new beta build ' + esc(j.latest) + '</span> · <a href="' + esc(j.url) + '">Changes</a>';
+      if (j.state === 'new' && j.beta) out.innerHTML = ' · <span class="v-new">new beta build ' + esc(j.latest) + '</span> · <a href="' + esc(j.url) + '">Changelog</a>';
       else if (j.state === 'new') out.innerHTML = ' · <span class="v-new">' + esc(j.latest) + ' available</span> · <a href="' + esc(j.url) + '">Changelog</a>';
       else if (j.state === 'ok') out.innerHTML = ' · <span class="v-ok">up to date</span>';
       else if (j.state === 'none') out.innerHTML = j.beta ? ' · no beta build found' : ' · no releases yet';
