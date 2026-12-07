@@ -1,7 +1,5 @@
 # Changelog
 
-Each version's section becomes the text of its GitHub release.
-
 ## 3.2.0
 
 - **Notifications** to Telegram and/or Home Assistant (Admin → Notifications): Wanted found (with poster), a daily summary of everything new, update available, subscription expires soon, and problems (the same problem at most once a day). Each can be switched off.

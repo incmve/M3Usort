@@ -82,10 +82,19 @@ auth = "apikey"
 apikey = "<generate with: docker run --rm qmcgaw/gluetun genkey>"
 ```
 
+## Updates
+
+- Image tags: `latest` (newest release), `X.Y.Z` (a fixed version), `beta` (test
+  builds). Also on `ghcr.io/incmve/m3usort`. The old Python version is `python`.
+- The app checks GitHub for a new release every 12 hours and shows a notice on the
+  Dashboard with a link to the changelog. Tap the version at the bottom of a page
+  to check right away. It never updates by itself: pull the new image yourself.
+- Turn the check off with `M3USORT_UPDATE_CHECK=false` in `.env`; the app then
+  never contacts GitHub.
+- What changed per version: [CHANGELOG.md](CHANGELOG.md).
+
 ## More
 
-- Design and milestones: [docs/DESIGN.md](docs/DESIGN.md)
 - Notifications (Telegram, Home Assistant): [docs/NOTIFICATIONS.md](docs/NOTIFICATIONS.md)
-- Versions and the update check: [docs/RELEASING.md](docs/RELEASING.md)
 - Development: `cargo test`, `cargo clippy --all-targets -- -D warnings`, and
   `M3USORT_DATA_DIR=./dev-data M3USORT_PORT=5099 cargo run`
