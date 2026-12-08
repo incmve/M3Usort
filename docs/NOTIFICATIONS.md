@@ -1,7 +1,22 @@
 # Notifications
 
 Admin → Notifications. Fill in Telegram, Home Assistant or both; an empty
-channel is not used. "Save & send test" checks the channels.
+channel is not used. **Save & send test** saves and checks the channels.
+
+## What is sent
+
+Each can be switched off under *What to send*:
+
+| Notification | When |
+|---|---|
+| Wanted found | As soon as a Wanted title is found and added, with its poster when it has one from TMDB |
+| Daily summary | Once a day at the time you pick: new movies, series and episodes of the last 24 hours. Nothing new: no message |
+| Update available | A new release (or, on the `:beta` image, a new beta build), once per version |
+| Subscription expires soon | 7 days before your IPTV subscription ends, once per expiry date |
+| Something failed | Catalog refresh, playlist download, library run, backup or provider check failed. The same problem at most once a day; logins are removed from the text |
+
+If you turn the daily summary on after its time, today's summary is sent within
+a minute (when something is new).
 
 ## Telegram
 
@@ -12,6 +27,14 @@ channel is not used. "Save & send test" checks the channels.
 4. Press **Find my chat**, then **Save & send test**.
 
 For a group: add the bot to the group, write a message there, then Find my chat.
+
+**Bot also used by another program** (Home Assistant, another project)? That
+program reads the bot's messages first, so Find my chat finds nothing. Sending
+still works: type your chat id in the *Chat id* field instead. Send any
+message to **@userinfobot** in Telegram to get your id (a number like
+`482913377`; a group id starts with `-`). Or make a separate bot for M3Usort.
+
+To stop using Telegram: tick *Remove the Telegram bot token* and save.
 
 ## Home Assistant
 
@@ -41,11 +64,12 @@ actions:
       title: "{{ trigger.json.title }}"
       message: "{{ trigger.json.message }}"
       data:
-        image: "{{ trigger.json.poster }}"
+        image: "{{ trigger.json.poster or '' }}"
 mode: queued
 ```
 
-The webhook URL for M3Usort is then
+Paste the webhook URL in M3Usort:
 `http://<home-assistant>:8123/api/webhook/m3usort-change-this-id`.
 `local_only: true` (the default) means only devices in your own network can
-call it, which includes M3Usort.
+call it, which includes M3Usort. Use a hard-to-guess webhook id: anyone who
+knows it can trigger the automation from your network.
