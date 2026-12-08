@@ -244,9 +244,12 @@ pub async fn add_movie(st: &AppState, stream_id: i64, via: &str) -> anyhow::Resu
     if !existed || d.overwrite_movies {
         tokio::fs::create_dir_all(&dir).await?;
         write_strm(&file, &movie_url(&x, stream_id)).await?;
-        tracing::info!("created {}", file.display());
+        log_file(existed, false, &folder, &format!("{folder}.strm"));
     }
     record_movie(st, stream_id, &folder, via).await?;
+    if !existed {
+        tracing::info!("Added to library: {folder}");
+    }
     Ok(if existed && !d.overwrite_movies {
         format!("'{name}' was already there")
     } else {
@@ -373,25 +376,42 @@ fn snippet(body: &str) -> String {
     }
 }
 
-/// Write the episodes that are missing (or all, with overwrite). Returns files written.
-/// Writes missing (or, with `overwrite`, all) episode files. `new` collects the
-/// codes ("S01E02") of files that did not exist yet.
+/// One log line per .strm file, coloured on the Logs page: "Added: folder/file",
+/// "Put back: …" (was missing, written again) or "Overwritten: …".
+fn log_file(existed: bool, put_back: bool, folder: &str, file: &str) {
+    let what = if existed {
+        "Overwritten"
+    } else if put_back {
+        "Put back"
+    } else {
+        "Added"
+    };
+    tracing::info!("{what}: {folder}/{file}");
+}
+
+/// Writes missing (or, with `overwrite`, all) episode files. Returns files written.
+/// `put_back`: the show didn't change at the provider, so a missing file was
+/// deleted and is written again. `new` collects the codes ("S01E02") of files
+/// that did not exist yet.
 async fn write_episodes(
     dir: &Path,
     folder: &str,
     eps: &[Episode],
     x: &Xtream,
     overwrite: bool,
+    put_back: bool,
     mut new: Option<&mut Vec<String>>,
 ) -> anyhow::Result<usize> {
     tokio::fs::create_dir_all(dir).await?;
     let mut written = 0;
     let mut seen = HashSet::new();
     for e in eps {
-        let file = dir.join(episode_file(folder, e));
+        let name = episode_file(folder, e);
+        let file = dir.join(&name);
         let existed = file.exists();
         if overwrite || !existed {
             write_strm(&file, &episode_url(x, &e.id)).await?;
+            log_file(existed, put_back, folder, &name);
             written += 1;
             if !existed
                 && seen.insert((e.season, e.episode))
@@ -400,9 +420,6 @@ async fn write_episodes(
                 v.push(format!("S{:02}E{:02}", e.season, e.episode));
             }
         }
-    }
-    if written > 0 {
-        tracing::info!("{folder}: {written} episode file(s) written");
     }
     Ok(written)
 }
@@ -424,7 +441,10 @@ pub async fn add_series(
             .fetch_optional(&st.db)
             .await?
             .ok_or_else(|| anyhow::anyhow!("series {series_id} is not in the catalog"))?;
-    let folder = match existing_series_folder(st, series_id).await? {
+    let existing = existing_series_folder(st, series_id).await?;
+    // Already in the library: missing files are put back, not new.
+    let in_library = existing.is_some();
+    let folder = match existing {
         Some(f) => f, // keep the folder it already has
         None => {
             safe_name(&name).ok_or_else(|| anyhow::anyhow!("'{name}' has no usable folder name"))?
@@ -438,9 +458,16 @@ pub async fn add_series(
         &eps,
         &x,
         d.overwrite_series,
+        in_library,
         None,
     )
     .await?;
+    if !in_library {
+        tracing::info!(
+            "Added to library: {folder} ({} episodes)",
+            episode_files(&eps)
+        );
+    }
     sqlx::query(
         "INSERT INTO library_series (series_id, folder, added_at, via, synced_version, last_sync, episodes, last_error)
          VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
@@ -521,6 +548,7 @@ async fn sync_series(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize> {
     .fetch_all(&st.db)
     .await?;
     let mut written = 0;
+    let mut put_back = 0;
     let mut calls = 0;
     let mut alt_index: Option<NameIndex> = None; // built only when needed
     let mut in_library: HashSet<i64> = rows.iter().map(|r| r.0).collect();
@@ -586,6 +614,7 @@ async fn sync_series(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize> {
                     &eps,
                     &x,
                     d.overwrite_series,
+                    !changed,
                     Some(&mut new_codes),
                 )
                 .await?;
@@ -593,6 +622,9 @@ async fn sync_series(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize> {
                     crate::notify::record_episodes(&st.db, &folder, &new_codes).await;
                 }
                 written += n;
+                if !changed {
+                    put_back += n;
+                }
                 if n > 0 {
                     log.episodes += n;
                     log.series_updated += 1;
@@ -638,7 +670,10 @@ async fn sync_series(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize> {
         }
     }
     if calls > 0 {
-        tracing::info!("series sync: {calls} series fetched, {written} episode file(s) written");
+        tracing::info!(
+            "series sync: {calls} series fetched, {} added, {put_back} put back",
+            written - put_back
+        );
     }
     Ok(written)
 }
@@ -756,7 +791,9 @@ async fn adopt_folders(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize>
             if let Some(x) = &x
                 && (!file.exists() || d.overwrite_movies)
             {
+                let existed = file.exists();
                 write_strm(&file, &movie_url(x, id)).await?;
+                log_file(existed, false, &folder, &format!("{folder}.strm"));
                 written += 1;
             }
             record_movie(st, id, &folder, "adopted").await?;
@@ -971,7 +1008,7 @@ async fn process_wanted(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize
                 .bind(id)
                 .execute(&st.db)
                 .await?;
-                tracing::info!("wanted '{term}' found: {}", names.join(", "));
+                tracing::info!("Wanted found: {} (wanted: '{term}')", names.join(", "));
                 crate::notify::wanted_found(st, &term, is_movie, &ids, &names).await;
                 log.wanted_found.push(term.clone());
                 continue;

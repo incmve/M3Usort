@@ -137,7 +137,7 @@ async fn serve() -> anyhow::Result<()> {
     access::init();
     warn_if_not_a_volume(&cfg.data_dir);
     let db_exists = cfg.db_path().exists();
-    info!("{}", version::version_line());
+    info!("M3Usort started: {}", version::version_line());
     let update = version::spawn_checker();
 
     // The Python M3Usort keeps config.py in /data/M3Usort. Started with a Python

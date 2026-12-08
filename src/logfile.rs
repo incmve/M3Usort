@@ -169,6 +169,31 @@ pub struct Line {
     pub time: String,
     pub level: String,
     pub text: String,
+    /// "file" (a .strm added/put back/overwritten), "notice" (notable event) or "".
+    pub kind: &'static str,
+}
+
+/// Message starts that get their own colour on the Logs page (as the Python
+/// version's NOTICE lines did).
+const FILE_MARKS: &[&str] = &["Added: ", "Put back: ", "Overwritten: "];
+const NOTICE_MARKS: &[&str] = &[
+    "M3Usort started: ",
+    "Wanted found: ",
+    "Wanted added: ",
+    "Wanted removed: ",
+    "Added to library: ",
+];
+
+/// The message after the "target: " part ("m3usort::library: Added: x" → "Added: x").
+fn kind_of(text: &str) -> &'static str {
+    let msg = text.split_once(": ").map_or(text, |(_, m)| m);
+    if FILE_MARKS.iter().any(|m| msg.starts_with(m)) {
+        "file"
+    } else if NOTICE_MARKS.iter().any(|m| msg.starts_with(m)) {
+        "notice"
+    } else {
+        ""
+    }
 }
 
 fn level_rank(l: &str) -> u8 {
@@ -206,10 +231,12 @@ pub fn read(date: &str, min_level: &str, search: &str) -> std::io::Result<Vec<Li
         }
         let rest = l[19..].trim_start();
         let (level, text) = rest.split_once(' ').unwrap_or((rest, ""));
+        let text = text.trim_start();
         lines.push(Line {
             time: l[11..19].to_string(),
             level: level.to_string(),
-            text: text.trim_start().to_string(),
+            kind: kind_of(text),
+            text: text.to_string(),
         });
     }
     Ok(lines
@@ -223,6 +250,20 @@ pub fn read(date: &str, min_level: &str, search: &str) -> std::io::Result<Vec<Li
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn line_kinds() {
+        assert_eq!(
+            kind_of("m3usort::library: Put back: Omerta/Omerta S01E01.strm"),
+            "file"
+        );
+        assert_eq!(kind_of("m3usort::library: Wanted found: Dune"), "notice");
+        assert_eq!(
+            kind_of("m3usort: M3Usort started: m3usort 3.2.0 (abc)"),
+            "notice"
+        );
+        assert_eq!(kind_of("m3usort::catalog: catalog refreshed"), "");
+    }
 
     #[test]
     fn masks_credentials() {

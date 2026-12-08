@@ -700,7 +700,10 @@ async fn wanted_add(State(st): State<AppState>, Form(f): Form<WantedForm>) -> Re
         .await
         {
             Ok(r) if r.rows_affected() == 0 => format!("'{term}' is already on the wanted list."),
-            Ok(_) => format!("'{term}' added. It is searched on the next VOD run."),
+            Ok(_) => {
+                tracing::info!("Wanted added: {term} ({kind})");
+                format!("'{term}' added. It is searched on the next VOD run.")
+            }
             Err(e) => format!("Saving failed: {e}"),
         }
     };
@@ -708,10 +711,19 @@ async fn wanted_add(State(st): State<AppState>, Form(f): Form<WantedForm>) -> Re
 }
 
 async fn wanted_delete(State(st): State<AppState>, Path(id): Path<i64>) -> Response {
+    let term: Option<String> = sqlx::query_scalar("SELECT term FROM wanted WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&st.db)
+        .await
+        .ok()
+        .flatten();
     let _ = sqlx::query("DELETE FROM wanted WHERE id = ?")
         .bind(id)
         .execute(&st.db)
         .await;
+    if let Some(t) = term {
+        tracing::info!("Wanted removed: {t}");
+    }
     redirect_with_msg("/wanted", "Removed from the wanted list.")
 }
 

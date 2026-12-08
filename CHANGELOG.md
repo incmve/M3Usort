@@ -3,6 +3,7 @@
 ## 3.2.0
 
 - **Notifications** to Telegram and/or Home Assistant (Admin → Notifications): Wanted found (with poster), a daily summary of everything new, update available, subscription expires soon, and problems (the same problem at most once a day). Each can be switched off.
+- Logs: one line per .strm file with its name ("Added: …", "Put back: …", "Overwritten: …") in light blue, notable events (start, wanted found/added/removed, added to library) in green, warnings and errors coloured in full — like the Python version.
 - Admin page: a row of links at the top to jump to each section.
 - Security: serde_json updated to 1.0.157 (RUSTSEC-2026-0649 and -0650).
 - The `:beta` image shows "beta" in the footer and tells you when a newer beta build is ready.
