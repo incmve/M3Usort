@@ -22,7 +22,7 @@ a{color:var(--accent)}
 label{display:block;font-weight:600;margin:.9rem 0 .25rem}
 .check label{display:inline;font-weight:600;margin-left:.4rem}
 .check{margin:.9rem 0 .25rem}
-input[type=text],input[type=search],input[type=password],input[type=number],input[type=time],select{width:100%;padding:.5rem .6rem;border-radius:6px;border:1px solid var(--line);background:#121418;color:var(--text);font:inherit}
+input[type=text],input[type=search],input[type=password],input[type=number],input[type=time],select{width:100%;padding:.5rem .6rem;border-radius:6px;border:1px solid var(--line);background:#121418;color:var(--text);font:inherit;max-width:100%}
 .help{color:var(--muted);font-size:.85rem;margin-top:.2rem}
 .pw{position:relative;display:block}.pw input{padding-right:2.6rem}
 .pw button{position:absolute;right:.3rem;top:50%;transform:translateY(-50%);background:none;border:0;padding:.35rem;color:var(--muted);cursor:pointer;line-height:0}
@@ -40,7 +40,7 @@ td.act{width:1%;white-space:nowrap;word-break:normal}
 .msg.ok{background:var(--okbg);border:1px solid var(--ok)}
 .msg.err{background:var(--errbg);border:1px solid var(--err)}
 table{width:100%;border-collapse:collapse}
-td{padding:.4rem .5rem;border-bottom:1px solid var(--line);vertical-align:top;word-break:break-all}
+td{padding:.4rem .5rem;border-bottom:1px solid var(--line);vertical-align:top;word-break:normal;overflow-wrap:anywhere}
 td:first-child{color:var(--muted);width:40%;word-break:normal}
 .steps{display:flex;gap:.3rem;margin-bottom:1rem}
 .steps span{flex:1;height:4px;border-radius:2px;background:var(--line)}

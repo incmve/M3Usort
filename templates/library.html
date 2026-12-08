@@ -27,7 +27,7 @@
 <h2>Metadata (TMDB)</h2>
 <div class="card" id="enrich">
   {% if !has_tmdb_key %}<div class="msg err">No TMDB key: only the provider's info is used. Set one under Admin → Settings → TMDB.</div>{% endif %}
-  <table>
+  <table class="jobs">
     <tr><td><strong>TMDB ID enrichment</strong><div class="help">Asks the provider for each title's TMDB id (get_vod_info / get_series_info), one request per second, one at a time. Also confirms or removes ids still to verify. If the first 50 answers for movies or series hold no id at all, that kind is skipped and not asked again for a week, or until the provider changes. Then series still without an id are searched on TMDB (see below).</div></td>
       <td id="st-provider">{% if enrich_provider.running %}running: {{ enrich_provider.processed }} / {{ enrich_provider.total }}{% else %}last: {{ enrich_provider.last }}{% if !enrich_provider.message.is_empty() %} — {{ enrich_provider.message }}{% endif %}{% endif %}</td>
       <td class="act"><form method="post" action="/enrich/provider" style="margin:0"><button class="btn secondary" type="submit"{% if enrich_provider.running %} disabled{% endif %}>Run now</button></form></td></tr>
@@ -95,5 +95,16 @@ document.querySelectorAll('.libfilter').forEach(inp => inp.addEventListener('inp
   });
 }));
 </script>
-<style>.libfilter{width:100%;max-width:24rem;margin:0 0 .6rem}</style>
+<style>.libfilter{width:100%;max-width:24rem;margin:0 0 .6rem}
+table.jobs td:first-child{width:auto;color:inherit}
+table.jobs td:nth-child(2){width:30%}
+/* Phone: a job is a block (name + text), with status and button on one line below. */
+@media (max-width:700px){
+  table.jobs,table.jobs tbody{display:block}
+  table.jobs tr{display:grid;grid-template-columns:1fr auto;gap:.4rem .8rem;align-items:center;padding:.7rem 0;border-bottom:1px solid var(--line)}
+  table.jobs tr:last-child{border-bottom:0}
+  table.jobs td{border:0;padding:0;width:auto}
+  table.jobs td:first-child{grid-column:1 / -1}
+  table.jobs td:nth-child(2){width:auto;color:var(--muted);font-size:.9rem}
+}</style>
 {% endblock %}
