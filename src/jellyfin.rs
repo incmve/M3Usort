@@ -49,7 +49,7 @@ pub async fn conn(st: &AppState) -> Option<Conn> {
 }
 
 impl Conn {
-    fn request(
+    pub(crate) fn request(
         &self,
         st: &AppState,
         method: Method,
@@ -71,7 +71,7 @@ impl Conn {
             .timeout(Duration::from_secs(30)))
     }
 
-    async fn get_json(
+    pub(crate) async fn get_json(
         &self,
         st: &AppState,
         path: &str,
@@ -95,7 +95,11 @@ impl Conn {
     }
 
     /// All pages of an /Items query.
-    async fn items(&self, st: &AppState, params: &[(&str, &str)]) -> Result<Vec<Value>, String> {
+    pub(crate) async fn items(
+        &self,
+        st: &AppState,
+        params: &[(&str, &str)],
+    ) -> Result<Vec<Value>, String> {
         let mut out = Vec::new();
         loop {
             let start = out.len().to_string();

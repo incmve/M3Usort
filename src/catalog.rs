@@ -410,6 +410,7 @@ pub fn spawn_scheduler(st: AppState) {
             if let Err(e) = crate::backup::maybe_run_daily(&st).await {
                 tracing::warn!("backup scheduler: {e:#}");
             }
+            crate::jfcollections::process_pending(&st).await;
             if let Err(e) = crate::notify::tick(&st).await {
                 tracing::warn!("notifications: {e:#}");
             }

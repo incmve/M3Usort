@@ -12,8 +12,51 @@
       {% match seasons %}{% when Some(n) %} · {{ n }} season{% if *n != 1 %}s{% endif %}{% when None %}{% endmatch %}
       {% if !status.is_empty() %} · <span class="badge {% if status == "Ended" || status == "Canceled" %}off{% else %}on{% endif %}">{{ status }}</span>{% endif %}
     </div>
+    {% if !message.is_empty() %}<div class="msg ok">{{ message }}</div>{% endif %}
+    {% if !error.is_empty() %}<div class="msg err">{{ error }}</div>{% endif %}
     {% if in_library %}<div class="msg ok">✓ {{ library_note }}</div>{% else %}
     <form method="post" action="/library/{% if is_movie %}movie{% else %}series{% endif %}/{{ id }}" class="add-form" style="margin-bottom:1rem"><button class="btn" type="submit">Add to library</button></form>{% endif %}
+    {% if let Some(cb) = collections %}
+    <div class="colbox"><b>Collections</b>
+      {% if !cb.error.is_empty() %}<p class="help">{{ cb.error }}</p>{% else %}
+      {% if !cb.member.is_empty() %}
+      <div class="chips">
+        {% for (cid, cname, waiting) in cb.member %}
+        <form method="post" action="/admin/collections/movie/{{ id }}/remove" class="chip{% if *waiting %} wait{% endif %}">
+          <input type="hidden" name="coll" value="{{ cid }}">{{ cname }}{% if *waiting %} · waiting for Jellyfin{% endif %}
+          <button type="submit" title="Remove from this collection" aria-label="Remove from {{ cname }}">×</button>
+        </form>
+        {% endfor %}
+      </div>
+      {% if cb.waiting_any %}<p class="help" style="margin:.2rem 0 .6rem">Jellyfin doesn't have this movie yet. It goes into the collection as soon as Jellyfin has scanned it.</p>{% endif %}
+      {% endif %}
+      <form method="post" action="/admin/collections/movie/{{ id }}" class="addrow">
+        <select name="coll" id="collsel">
+          <option value="">Add to collection…</option>
+          {% for (cid, cname) in cb.choices %}<option value="{{ cid }}">{{ cname }}</option>{% endfor %}
+          <option value="new">+ New collection…</option>
+        </select>
+        <input type="text" name="name" id="collnew" placeholder="Name of the new collection" maxlength="100" hidden>
+        <button class="btn secondary" type="submit">Add</button>
+      </form>
+      {% endif %}
+    </div>
+    <script>
+    (function () {
+      const sel = document.getElementById('collsel'), nm = document.getElementById('collnew');
+      if (!sel) return;
+      sel.addEventListener('change', () => { nm.hidden = sel.value !== 'new'; if (!nm.hidden) nm.focus(); });
+    })();
+    </script>
+    <style>
+    .colbox{margin:.8rem 0 1rem;padding:.7rem .8rem;border:1px solid var(--line);border-radius:10px}
+    .chips{display:flex;flex-wrap:wrap;gap:.4rem;margin:.4rem 0 .6rem}
+    .chip{display:inline-flex;gap:.4rem;align-items:center;padding:.2rem .3rem .2rem .7rem;border-radius:999px;background:#1f3347;color:#cfe6ff;font-size:.88rem;margin:0}
+    .chip button{background:none;border:0;color:#9fb6cc;cursor:pointer;font-size:1rem;padding:0 .3rem}
+    .chip.wait{background:#3a321f;color:#e8c987}
+    .addrow{display:flex;flex-wrap:wrap;gap:.5rem;margin:.4rem 0 0}.addrow select,.addrow input{flex:1 1 12rem;width:auto}
+    </style>
+    {% endif %}
     {% if plot.is_empty() %}<p class="help">No description available.</p>{% else %}<p>{{ plot }}</p>{% endif %}
     {% if !cast.is_empty() %}
       <h2>Cast</h2>

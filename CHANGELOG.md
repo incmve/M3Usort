@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.3.0
+
+- **Jellyfin collections**, managed by hand (admin): Jellyfin → Collections lists all collections, makes new ones, shows what's in them and removes movies from them. Collections you made in M3Usort can be deleted there; Jellyfin's own (like "Die Hard Collection") can't.
+- On a movie in your library: **Add to collection** (or a new one). A movie Jellyfin doesn't have yet (just added) goes into the collection by itself after Jellyfin's next scan.
+
 ## 3.2.0
 
 - **Notifications** to Telegram and/or Home Assistant (Admin → Notifications): Wanted found (with poster), a daily summary of what's new (choose the parts: movies, series, episodes, wanted found), update available, subscription expires soon, and problems (the same problem at most once a day). Each can be switched off.

@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block mainclass %} class="wide"{% endblock %}
+{% block footclass %} class="wide"{% endblock %}
+{% block content %}
+<h1>Jellyfin</h1>
+<nav class="tabs2"><a href="/admin/jellyfin">Library</a><a href="/admin/jellyfin/collections" class="on">Collections</a></nav>
+{% if !message.is_empty() %}<div class="msg ok">{{ message }}</div>{% endif %}
+{% if !error.is_empty() %}<div class="msg err">{{ error }}</div>{% endif %}
+
+<form method="post" action="/admin/jellyfin/collections/new" class="newcol">
+  <input type="text" name="name" placeholder="New collection name, e.g. Christmas movies" maxlength="100" required>
+  <button class="btn" type="submit">Create</button>
+</form>
+
+{% if list.is_empty() %}
+<p class="help">No collections yet. Make one above, then add movies from a movie's page (Add to collection).</p>
+{% else %}
+<div class="colgrid">
+  {% for c in list %}
+  <a class="card col{% if let Some(o) = open %}{% if o.id == c.id %} on{% endif %}{% endif %}" href="/admin/jellyfin/collections?open={{ c.id }}">
+    <span class="art"><img src="/admin/jellyfin/img/{{ c.id }}" alt="" loading="lazy" onerror="this.remove()"></span>
+    <span><b>{{ c.name }}</b>{% if c.mine %}<span class="badge mine">yours</span>{% else %}<span class="badge fr">Jellyfin</span>{% endif %}
+      <span class="help">{{ c.movies.len() }} movie{% if c.movies.len() != 1 %}s{% endif %}</span></span>
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if let Some(o) = open %}
+<h2 class="colh">{{ o.name }} <span class="help">{{ o.movies.len() }} movie{% if o.movies.len() != 1 %}s{% endif %}{% if !waiting.is_empty() %} · {{ waiting.len() }} waiting for Jellyfin{% endif %}</span></h2>
+{% if o.movies.is_empty() && waiting.is_empty() %}<p class="help">Empty. Open a movie in your library and use “Add to collection”.</p>{% endif %}
+<div class="items">
+  {% for m in o.movies %}
+  <form method="post" action="/admin/jellyfin/collections/{{ o.id }}/remove" class="it">
+    <span class="p"><img src="/admin/jellyfin/img/{{ m.id }}" alt="" loading="lazy" onerror="this.remove()"></span>
+    <input type="hidden" name="item" value="{{ m.id }}">
+    <button class="x" type="submit" title="Remove from this collection (the movie stays)" aria-label="Remove {{ m.name }} from this collection">×</button>
+    <span class="t">{{ m.name }}{% if let Some(y) = m.year %} ({{ y }}){% endif %}</span>
+  </form>
+  {% endfor %}
+  {% for f in waiting %}
+  <form method="post" action="/admin/jellyfin/collections/{{ o.id }}/remove" class="it wait">
+    <span class="p"></span>
+    <input type="hidden" name="item" value="folder:{{ f }}">
+    <button class="x" type="submit" title="Stop waiting for this movie" aria-label="Stop waiting for {{ f }}">×</button>
+    <span class="t">{{ f }}</span><span class="w">waiting for Jellyfin</span>
+  </form>
+  {% endfor %}
+</div>
+<div class="actions">
+  <span class="help">Collections are shared with everyone in Jellyfin. Changes made in Jellyfin itself show up here too.</span>
+  {% if o.mine %}
+  <form method="post" action="/admin/jellyfin/collections/{{ o.id }}/delete" onsubmit="return confirm('Delete the collection \'{{ o.name }}\'? The movies stay in your library.')">
+    <button class="btn danger" type="submit">Delete collection</button>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+
+<style>
+.tabs2{display:flex;gap:.2rem;border-bottom:1px solid var(--line);margin:0 0 1rem}
+.tabs2 a{padding:.5rem .9rem;color:var(--muted);text-decoration:none;border-bottom:2px solid transparent}
+.tabs2 a.on{color:var(--text);border-color:#7cc4ff}
+.newcol{display:flex;gap:.5rem;margin:0 0 1rem}.newcol input{flex:1}
+.colgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(15rem,1fr));gap:.8rem}
+.col{display:flex;gap:.7rem;align-items:center;padding:.7rem;color:var(--text);text-decoration:none;margin:0}
+.col.on{outline:1px solid #7cc4ff}
+.col .art{width:3.2rem;height:4.6rem;border-radius:6px;flex:none;overflow:hidden;background:linear-gradient(160deg,#3d5a80,#1b263b)}
+.col .art img,.it .p img{width:100%;height:100%;object-fit:cover;display:block}
+.col b{display:block}.col .help{display:block;margin:.1rem 0 0}
+.badge.mine{background:#1f3a2a;color:#8fd19e}.badge.fr{background:#2a2e38;color:#c8ccd4}
+.colh{margin-top:1.6rem}.colh .help{font-weight:400;font-size:.9rem}
+.items{display:grid;grid-template-columns:repeat(auto-fill,minmax(9rem,1fr));gap:.8rem}
+.it{position:relative;margin:0}.it .p{display:block;aspect-ratio:2/3;border-radius:8px;overflow:hidden;background:linear-gradient(160deg,#5a3d80,#1b263b)}
+.it .t{display:block;font-size:.88rem;margin-top:.3rem}
+.it .x{position:absolute;top:.3rem;right:.3rem;background:#000a;border:0;color:#fff;border-radius:999px;width:1.7rem;height:1.7rem;cursor:pointer}
+.it.wait .p{opacity:.45}.it .w{display:block;font-size:.75rem;color:#e8c987}
+.btn.danger{background:#8e2f2f;border-color:#8e2f2f;color:#fff}
+@media (max-width:700px){.items{grid-template-columns:repeat(auto-fill,minmax(7rem,1fr))}}
+</style>
+{% endblock %}

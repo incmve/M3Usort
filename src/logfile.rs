@@ -182,6 +182,9 @@ const NOTICE_MARKS: &[&str] = &[
     "Wanted added: ",
     "Wanted removed: ",
     "Added to library: ",
+    "Collection made: ",
+    "Collection deleted: ",
+    "Added to collection ",
 ];
 
 /// The message after the "target: " part ("m3usort::library: Added: x" → "Added: x").

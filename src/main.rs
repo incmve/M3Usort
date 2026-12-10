@@ -11,6 +11,7 @@ mod files;
 mod gluetun;
 mod integrations;
 mod jellyfin;
+mod jfcollections;
 mod library;
 mod localtime;
 mod logfile;
@@ -223,6 +224,7 @@ async fn start_app(
 ) -> anyhow::Result<axum::Router> {
     tmdbmatch::ensure_table(&pool).await?;
     notify::ensure_tables(&pool).await?;
+    jfcollections::ensure_tables(&pool).await?;
     let state = web::AppState::new(pool, key, update).await?;
     catalog::spawn_scheduler(state.clone());
     Ok(web::app_router(state))

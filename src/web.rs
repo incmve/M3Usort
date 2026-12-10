@@ -184,6 +184,18 @@ pub fn app_router(state: AppState) -> Router {
         .route("/jellyfin/img/{id}", get(jellyfin_img))
         .route("/jellyfin/seasons/{id}", get(jellyfin_seasons))
         .route("/jellyfin/remove/{id}", post(jellyfin_remove))
+        .route("/jellyfin/collections", get(collections_page))
+        .route("/jellyfin/collections/new", post(collection_new))
+        .route(
+            "/jellyfin/collections/{id}/remove",
+            post(collection_remove_item),
+        )
+        .route("/jellyfin/collections/{id}/delete", post(collection_delete))
+        .route("/collections/movie/{sid}", post(collection_add_movie))
+        .route(
+            "/collections/movie/{sid}/remove",
+            post(collection_remove_movie),
+        )
         .route_layer(middleware::from_fn_with_state(state.clone(), require_admin));
     // Admin-only pages that keep their short paths (not under /admin).
     let admin_top = Router::new()
@@ -776,14 +788,16 @@ fn redirect_with_err(path: &str, err: &str) -> Response {
     let q: String = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("err", err)
         .finish();
-    Redirect::to(&format!("{path}?{q}")).into_response()
+    let sep = if path.contains('?') { '&' } else { '?' };
+    Redirect::to(&format!("{path}{sep}{q}")).into_response()
 }
 
 fn redirect_with_msg(path: &str, msg: &str) -> Response {
     let q: String = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("msg", msg)
         .finish();
-    Redirect::to(&format!("{path}?{q}")).into_response()
+    let sep = if path.contains('?') { '&' } else { '?' };
+    Redirect::to(&format!("{path}{sep}{q}")).into_response()
 }
 
 // ------------------------------------------------------------------ detail pages
@@ -809,6 +823,67 @@ struct DetailTpl {
     in_library: bool,
     library_note: String,
     has_tmdb_key: bool,
+    message: String,
+    error: String,
+    /// Admin, movie in the library, Jellyfin set up: the Collections box.
+    collections: Option<CollBox>,
+}
+
+/// The Collections box on a movie's page.
+struct CollBox {
+    /// (collection id, name, waiting for Jellyfin)
+    member: Vec<(String, String, bool)>,
+    /// Collections it can still be added to: (id, name).
+    choices: Vec<(String, String)>,
+    waiting_any: bool,
+    error: String,
+}
+
+#[derive(Deserialize, Default)]
+struct DetailQuery {
+    msg: Option<String>,
+    err: Option<String>,
+}
+
+async fn coll_box(st: &AppState, folder: &str) -> CollBox {
+    let all = match crate::jfcollections::list(st, false).await {
+        Ok(v) => v,
+        Err(e) => {
+            return CollBox {
+                member: Vec::new(),
+                choices: Vec::new(),
+                waiting_any: false,
+                error: e,
+            };
+        }
+    };
+    let jf_id = crate::jfcollections::movie_id(st, folder)
+        .await
+        .ok()
+        .flatten();
+    let pending = crate::jfcollections::pending_for(&st.db, folder).await;
+    let mut member: Vec<(String, String, bool)> = Vec::new();
+    for c in all.iter() {
+        if jf_id
+            .as_deref()
+            .is_some_and(|id| c.movies.iter().any(|m| m.id == id))
+        {
+            member.push((c.id.clone(), c.name.clone(), false));
+        } else if pending.iter().any(|p| p.0 == c.id) {
+            member.push((c.id.clone(), c.name.clone(), true));
+        }
+    }
+    let choices = all
+        .iter()
+        .filter(|c| !member.iter().any(|m| m.0 == c.id))
+        .map(|c| (c.id.clone(), c.name.clone()))
+        .collect();
+    CollBox {
+        waiting_any: member.iter().any(|m| m.2),
+        member,
+        choices,
+        error: String::new(),
+    }
 }
 
 /// (name, image, poster, category, rating, added, plot, tmdb_id, imdb_id, seasons, status)
@@ -826,7 +901,13 @@ type DetailRow = (
     Option<String>,
 );
 
-async fn detail(st: AppState, headers: HeaderMap, kind: catalog::Kind, id: i64) -> Response {
+async fn detail(
+    st: AppState,
+    headers: HeaderMap,
+    kind: catalog::Kind,
+    id: i64,
+    q: DetailQuery,
+) -> Response {
     enrich::ensure_details(&st, kind, id).await;
     let is_movie = kind == catalog::Kind::Movie;
     let r = async {
@@ -898,8 +979,18 @@ async fn detail(st: AppState, headers: HeaderMap, kind: catalog::Kind, id: i64) 
     } else {
         String::new()
     };
+    let is_admin = st.is_admin(&headers).await;
+    let collections = match (&lib, is_movie && is_admin) {
+        (Some((folder, _)), true) if crate::jellyfin::conn(&st).await.is_some() => {
+            Some(coll_box(&st, folder).await)
+        }
+        _ => None,
+    };
     render(DetailTpl {
-        page: Page::nav(&name, st.is_admin(&headers).await),
+        page: Page::nav(&name, is_admin),
+        message: q.msg.unwrap_or_default(),
+        error: q.err.unwrap_or_default(),
+        collections,
         is_movie,
         id,
         name,
@@ -934,16 +1025,18 @@ async fn movie_detail(
     State(st): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<i64>,
+    Query(q): Query<DetailQuery>,
 ) -> Response {
-    detail(st, headers, catalog::Kind::Movie, id).await
+    detail(st, headers, catalog::Kind::Movie, id, q).await
 }
 
 async fn series_detail(
     State(st): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<i64>,
+    Query(q): Query<DetailQuery>,
 ) -> Response {
-    detail(st, headers, catalog::Kind::Series, id).await
+    detail(st, headers, catalog::Kind::Series, id, q).await
 }
 
 #[derive(Template)]
@@ -2683,6 +2776,169 @@ async fn jellyfin_page(State(st): State<AppState>, Query(q): Query<RefreshQuery>
                 items,
             })
         }
+    }
+}
+
+// ------------------------------------------------------------------ collections
+
+#[derive(Template)]
+#[template(path = "collections.html")]
+struct CollectionsTpl {
+    page: Page,
+    message: String,
+    error: String,
+    list: Vec<crate::jfcollections::Collection>,
+    open: Option<crate::jfcollections::Collection>,
+    /// (movie folder, collection name) still waiting for Jellyfin, for the open one.
+    waiting: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct CollectionsQuery {
+    open: Option<String>,
+    msg: Option<String>,
+    err: Option<String>,
+}
+
+const COLL_PAGE: &str = "/admin/jellyfin/collections";
+
+async fn collections_page(
+    State(st): State<AppState>,
+    Query(q): Query<CollectionsQuery>,
+) -> Response {
+    let (list, error) = match crate::jfcollections::list(&st, false).await {
+        Ok(v) => ((*v).clone(), q.err.unwrap_or_default()),
+        Err(e) => (Vec::new(), e),
+    };
+    let open = q
+        .open
+        .as_deref()
+        .and_then(|o| list.iter().find(|c| c.id == o).cloned())
+        .or_else(|| list.iter().find(|c| c.mine).cloned());
+    let waiting = match &open {
+        Some(c) => crate::jfcollections::pending_all(&st.db)
+            .await
+            .into_iter()
+            .filter(|p| p.0 == c.id)
+            .map(|p| p.2)
+            .collect(),
+        None => Vec::new(),
+    };
+    render(CollectionsTpl {
+        page: Page::nav("Collections", true),
+        message: q.msg.unwrap_or_default(),
+        error,
+        list,
+        open,
+        waiting,
+    })
+}
+
+async fn collection_new(State(st): State<AppState>, body: String) -> Response {
+    match crate::jfcollections::create(&st, &form_value(&body, "name")).await {
+        Ok(id) => redirect_with_msg(
+            &format!("{COLL_PAGE}?open={id}"),
+            "Collection made. Add movies from a movie's page.",
+        ),
+        Err(e) => redirect_with_err(COLL_PAGE, &e),
+    }
+}
+
+async fn collection_remove_item(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    body: String,
+) -> Response {
+    let item = form_value(&body, "item");
+    let back = format!("{COLL_PAGE}?open={id}");
+    if !crate::jellyfin::valid_id(&id) {
+        return redirect_with_err(COLL_PAGE, "Unknown collection.");
+    }
+    // A waiting movie (not in Jellyfin yet) is named by its folder.
+    if let Some(folder) = item.strip_prefix("folder:") {
+        crate::jfcollections::drop_pending(&st.db, &id, folder).await;
+        return redirect_with_msg(&back, "No longer waiting for that movie.");
+    }
+    if !crate::jellyfin::valid_id(&item) {
+        return redirect_with_err(&back, "Unknown movie.");
+    }
+    match crate::jfcollections::remove_item(&st, &id, &item).await {
+        Ok(()) => redirect_with_msg(
+            &back,
+            "Removed from the collection (the movie itself stays).",
+        ),
+        Err(e) => redirect_with_err(&back, &e),
+    }
+}
+
+async fn collection_delete(State(st): State<AppState>, Path(id): Path<String>) -> Response {
+    if !crate::jellyfin::valid_id(&id) {
+        return redirect_with_err(COLL_PAGE, "Unknown collection.");
+    }
+    match crate::jfcollections::delete(&st, &id).await {
+        Ok(name) => redirect_with_msg(
+            COLL_PAGE,
+            &format!("Collection '{name}' deleted. The movies stay in your library."),
+        ),
+        Err(e) => redirect_with_err(&format!("{COLL_PAGE}?open={id}"), &e),
+    }
+}
+
+async fn library_folder(st: &AppState, sid: i64) -> Option<String> {
+    sqlx::query_scalar("SELECT folder FROM library_movies WHERE stream_id = ?")
+        .bind(sid)
+        .fetch_optional(&st.db)
+        .await
+        .ok()
+        .flatten()
+}
+
+async fn collection_add_movie(
+    State(st): State<AppState>,
+    Path(sid): Path<i64>,
+    body: String,
+) -> Response {
+    let back = format!("/movies/{sid}");
+    let Some(folder) = library_folder(&st, sid).await else {
+        return redirect_with_err(&back, "Add the movie to your library first.");
+    };
+    let mut coll = form_value(&body, "coll");
+    if coll == "new" {
+        match crate::jfcollections::create(&st, &form_value(&body, "name")).await {
+            Ok(id) => coll = id,
+            Err(e) => return redirect_with_err(&back, &e),
+        }
+    }
+    if !crate::jellyfin::valid_id(&coll) {
+        return redirect_with_err(&back, "Choose a collection.");
+    }
+    match crate::jfcollections::add_movie(&st, &coll, &folder, sid).await {
+        Ok(m) => redirect_with_msg(&back, &m),
+        Err(e) => redirect_with_err(&back, &e),
+    }
+}
+
+async fn collection_remove_movie(
+    State(st): State<AppState>,
+    Path(sid): Path<i64>,
+    body: String,
+) -> Response {
+    let back = format!("/movies/{sid}");
+    let coll = form_value(&body, "coll");
+    let Some(folder) = library_folder(&st, sid).await else {
+        return redirect_with_err(&back, "Not in your library.");
+    };
+    if !crate::jellyfin::valid_id(&coll) {
+        return redirect_with_err(&back, "Unknown collection.");
+    }
+    crate::jfcollections::drop_pending(&st.db, &coll, &folder).await;
+    match crate::jfcollections::movie_id(&st, &folder).await {
+        Ok(Some(id)) => match crate::jfcollections::remove_item(&st, &coll, &id).await {
+            Ok(()) => redirect_with_msg(&back, "Removed from the collection."),
+            Err(e) => redirect_with_err(&back, &e),
+        },
+        Ok(None) => redirect_with_msg(&back, "No longer waiting to add it."),
+        Err(e) => redirect_with_err(&back, &e),
     }
 }
 
