@@ -29,7 +29,13 @@
     <input type="checkbox" id="ev_wanted" name="ev_wanted" value="1"{% if ev_wanted %} checked{% endif %}><label for="ev_wanted">Wanted found</label><span class="help">with poster</span>
     <input type="checkbox" id="ev_summary" name="ev_summary" value="1"{% if ev_summary %} checked{% endif %}><label for="ev_summary">Daily summary</label>
     <select name="summary_time" style="width:auto">{% for t in times %}<option{% if t.as_str() == summary_time.as_str() %} selected{% endif %}>{{ t }}</option>{% endfor %}</select>
-    <span></span><span class="help" style="grid-column:2 / -1">New movies, series and episodes of the last 24 hours. Nothing new: no message.</span>
+    <span></span><span class="help" style="grid-column:2 / -1">What was new in the last 24 hours. Nothing new in the ticked parts: no message.</span>
+    <span></span><span class="parts" style="grid-column:2 / -1">
+      <label><input type="checkbox" name="sum_movies" value="1"{% if sum_movies %} checked{% endif %}> New movies</label>
+      <label><input type="checkbox" name="sum_series" value="1"{% if sum_series %} checked{% endif %}> New series</label>
+      <label><input type="checkbox" name="sum_episodes" value="1"{% if sum_episodes %} checked{% endif %}> New episodes</label>
+      <label><input type="checkbox" name="sum_wanted" value="1"{% if sum_wanted %} checked{% endif %}> Wanted found</label>
+    </span>
     <input type="checkbox" id="ev_update" name="ev_update" value="1"{% if ev_update %} checked{% endif %}><label for="ev_update">Update available</label><span></span>
     <input type="checkbox" id="ev_expiry" name="ev_expiry" value="1"{% if ev_expiry %} checked{% endif %}><label for="ev_expiry">Subscription expires soon</label><span class="help">7 days before</span>
     <input type="checkbox" id="ev_fail" name="ev_fail" value="1"{% if ev_fail %} checked{% endif %}><label for="ev_fail">Something failed</label><span class="help">max once a day per problem</span>
@@ -49,5 +55,6 @@
 .ev{display:grid;grid-template-columns:auto 1fr auto;gap:.5rem .7rem;align-items:center}
 .ev label{margin:0;font-weight:600}.ev .help{margin:0}
 label.inline{display:flex;gap:.5rem;align-items:center;font-weight:400}
+.parts{display:flex;flex-wrap:wrap;gap:.3rem 1.2rem}.parts label{display:flex;gap:.4rem;align-items:center;font-weight:400;margin:0}
 </style>
 {% endblock %}

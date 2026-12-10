@@ -2121,7 +2121,24 @@ async fn notify_rows(st: &AppState) -> Vec<(String, String)> {
         (
             "Daily summary".into(),
             if c.ev_summary {
-                format!("On at {} · only when something is new", c.summary_time)
+                let parts: Vec<&str> = [
+                    (c.sum_movies, "movies"),
+                    (c.sum_series, "series"),
+                    (c.sum_episodes, "episodes"),
+                    (c.sum_wanted, "wanted found"),
+                ]
+                .into_iter()
+                .filter_map(|(on, p)| on.then_some(p))
+                .collect();
+                if parts.is_empty() {
+                    "On, but no parts ticked".into()
+                } else {
+                    format!(
+                        "On at {}: {} · only when something is new",
+                        c.summary_time,
+                        parts.join(", ")
+                    )
+                }
             } else {
                 "Off".into()
             },
@@ -2158,6 +2175,10 @@ struct NotifyTpl {
     ha_url: String,
     ev_wanted: bool,
     ev_summary: bool,
+    sum_movies: bool,
+    sum_series: bool,
+    sum_episodes: bool,
+    sum_wanted: bool,
     summary_time: String,
     ev_update: bool,
     ev_expiry: bool,
@@ -2183,6 +2204,10 @@ async fn notify_page(State(st): State<AppState>, Query(q): Query<NotifyQuery>) -
         ha_url: c.ha_url,
         ev_wanted: c.ev_wanted,
         ev_summary: c.ev_summary,
+        sum_movies: c.sum_movies,
+        sum_series: c.sum_series,
+        sum_episodes: c.sum_episodes,
+        sum_wanted: c.sum_wanted,
         summary_time: c.summary_time,
         ev_update: c.ev_update,
         ev_expiry: c.ev_expiry,
@@ -2251,6 +2276,10 @@ async fn notify_save(State(st): State<AppState>, body: String) -> Response {
         (n::HA_URL, ha.as_str()),
         (n::EV_WANTED, flag("ev_wanted")),
         (n::EV_SUMMARY, flag("ev_summary")),
+        (n::SUM_MOVIES, flag("sum_movies")),
+        (n::SUM_SERIES, flag("sum_series")),
+        (n::SUM_EPISODES, flag("sum_episodes")),
+        (n::SUM_WANTED, flag("sum_wanted")),
         (n::SUMMARY_TIME, time.as_str()),
         (n::EV_UPDATE, flag("ev_update")),
         (n::EV_EXPIRY, flag("ev_expiry")),

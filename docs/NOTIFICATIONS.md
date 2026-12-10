@@ -10,7 +10,7 @@ Each can be switched off under *What to send*:
 | Notification | When |
 |---|---|
 | Wanted found | As soon as a Wanted title is found and added, with its poster when it has one from TMDB |
-| Daily summary | Once a day at the time you pick: new movies, series and episodes of the last 24 hours. Nothing new: no message |
+| Daily summary | Once a day at the time you pick: what was new in the last 24 hours. Tick the parts you want: new movies, series, episodes and/or wanted found (off by default: each find already gets its own message). Nothing new in those parts: no message |
 | Update available | A new release (or, on the `:beta` image, a new beta build), once per version |
 | Subscription expires soon | 7 days before your IPTV subscription ends, once per expiry date |
 | Something failed | Catalog refresh, playlist download, library run, backup or provider check failed. The same problem at most once a day; logins are removed from the text |

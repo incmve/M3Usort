@@ -25,6 +25,12 @@ pub const TG_CHAT_NAME: &str = "notify_tg_chat_name";
 pub const HA_URL: &str = "notify_ha_url";
 pub const EV_WANTED: &str = "notify_ev_wanted";
 pub const EV_SUMMARY: &str = "notify_ev_summary";
+/// Parts of the daily summary (movies, series, episodes on; wanted off, as
+/// each find already gets its own message).
+pub const SUM_MOVIES: &str = "notify_sum_movies";
+pub const SUM_SERIES: &str = "notify_sum_series";
+pub const SUM_EPISODES: &str = "notify_sum_episodes";
+pub const SUM_WANTED: &str = "notify_sum_wanted";
 pub const SUMMARY_TIME: &str = "notify_summary_time";
 pub const EV_UPDATE: &str = "notify_ev_update";
 pub const EV_EXPIRY: &str = "notify_ev_expiry";
@@ -91,6 +97,10 @@ pub struct Config {
     pub ha_url: String,
     pub ev_wanted: bool,
     pub ev_summary: bool,
+    pub sum_movies: bool,
+    pub sum_series: bool,
+    pub sum_episodes: bool,
+    pub sum_wanted: bool,
     pub summary_time: String,
     pub ev_update: bool,
     pub ev_expiry: bool,
@@ -122,6 +132,10 @@ pub async fn config(st: &AppState) -> Config {
         ha_url: get(HA_URL).await.unwrap_or_default(),
         ev_wanted: on(get(EV_WANTED).await),
         ev_summary: on(get(EV_SUMMARY).await),
+        sum_movies: on(get(SUM_MOVIES).await),
+        sum_series: on(get(SUM_SERIES).await),
+        sum_episodes: on(get(SUM_EPISODES).await),
+        sum_wanted: get(SUM_WANTED).await.as_deref() == Some("1"),
         summary_time: get(SUMMARY_TIME)
             .await
             .filter(|t| t.len() == 5)
@@ -419,33 +433,48 @@ async fn maybe_summary(st: &AppState, cfg: &Config) -> anyhow::Result<()> {
     }
     s::set(&st.db, SUMMARY_LAST, &today).await?;
     let since = now_secs() - 86_400;
-    let movies: Vec<String> = sqlx::query_scalar(
+    let movies: Vec<String> = if !cfg.sum_movies {
+        Vec::new()
+    } else {
+        sqlx::query_scalar(
         "SELECT folder FROM library_movies WHERE added_at >= ? AND via <> 'adopted' ORDER BY added_at",
     )
     .bind(since)
     .fetch_all(&st.db)
-    .await?;
-    let series: Vec<String> = sqlx::query_scalar(
+    .await?
+    };
+    let series: Vec<String> = if !cfg.sum_series {
+        Vec::new()
+    } else {
+        sqlx::query_scalar(
         "SELECT folder FROM library_series WHERE added_at >= ? AND via <> 'adopted' ORDER BY added_at",
     )
     .bind(since)
     .fetch_all(&st.db)
-    .await?;
-    let eps: Vec<(String, String)> =
+    .await?
+    };
+    let eps: Vec<(String, String)> = if !cfg.sum_episodes {
+        Vec::new()
+    } else {
         sqlx::query_as("SELECT show, code FROM notify_episodes WHERE at >= ? ORDER BY show, code")
             .bind(since)
             .fetch_all(&st.db)
-            .await?;
+            .await?
+    };
     // found_names holds the titles of one term joined with " | ".
-    let wanted: Vec<String> = sqlx::query_scalar::<_, String>(
-        "SELECT COALESCE(found_names, term) FROM wanted WHERE found_at >= ? ORDER BY found_at",
-    )
-    .bind(since)
-    .fetch_all(&st.db)
-    .await?
-    .iter()
-    .flat_map(|n| n.split(" | ").map(str::to_string).collect::<Vec<_>>())
-    .collect();
+    let wanted: Vec<String> = if !cfg.sum_wanted {
+        Vec::new()
+    } else {
+        sqlx::query_scalar::<_, String>(
+            "SELECT COALESCE(found_names, term) FROM wanted WHERE found_at >= ? ORDER BY found_at",
+        )
+        .bind(since)
+        .fetch_all(&st.db)
+        .await?
+        .iter()
+        .flat_map(|n| n.split(" | ").map(str::to_string).collect::<Vec<_>>())
+        .collect()
+    };
     let Some((html, plain)) = summary_text(&movies, &series, &eps, &wanted) else {
         return Ok(()); // nothing new: no message
     };
