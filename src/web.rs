@@ -2159,41 +2159,6 @@ async fn admin_render(
             ],
         ),
         (
-            7,
-            setup::step_info(7).title,
-            vec![
-                (
-                    "Daily backup".into(),
-                    if all.get(s::BACKUP_ENABLED).is_none_or(|x| x == "1") {
-                        format!(
-                            "Yes ({}, keep {})",
-                            all.get(s::BACKUP_TIME)
-                                .cloned()
-                                .unwrap_or_else(|| crate::backup::DEFAULT_TIME.into()),
-                            all.get(s::BACKUP_KEEP)
-                                .cloned()
-                                .unwrap_or_else(|| crate::backup::DEFAULT_KEEP.to_string())
-                        )
-                    } else {
-                        "No".into()
-                    },
-                ),
-                (
-                    "SMB copy".into(),
-                    if yn(s::SMB_ENABLED) == "Yes" {
-                        format!(
-                            "\\\\{}\\{}\\{}",
-                            v(s::SMB_HOST),
-                            v(s::SMB_SHARE),
-                            all.get(s::SMB_PATH).cloned().unwrap_or_default()
-                        )
-                    } else {
-                        "No".into()
-                    },
-                ),
-            ],
-        ),
-        (
             8,
             setup::step_info(8).title,
             vec![

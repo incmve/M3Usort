@@ -1078,7 +1078,12 @@ fn section_page(step: u8, d: &Draft, error: String, success: String) -> Response
         error,
         success,
         action: format!("/admin/settings/{step}"),
-        back: "/admin".into(),
+        back: if step == 7 {
+            "/admin/backups"
+        } else {
+            "/admin"
+        }
+        .into(),
         submit_label: match step {
             2 | 4 | 5 | 8 => "Test & save",
             _ => "Save",
