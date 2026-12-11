@@ -203,6 +203,8 @@ pub fn app_router(state: AppState) -> Router {
         .route("/vod/run", post(vod_run))
         .route("/enrich/{job}", post(enrich_run))
         .route("/enrich/search-mode", post(tmdb_search_mode))
+        .route("/library/probe", post(probe_toggle))
+        .route("/library/probe/backlog", post(probe_backlog))
         .route("/enrich/clear-title-ids", post(clear_title_ids))
         .route("/api/enrich-status", get(enrich_status))
         .route("/playlist", get(playlist_page))
@@ -466,6 +468,10 @@ struct LibraryTpl {
     tmdb_parallel: usize,
     /// off | year | year_title
     tmdb_search: String,
+    /// Jellyfin probing: on, (new waiting, existing waiting, done), Jellyfin set up
+    probe_on: bool,
+    probe_status: (i64, i64, i64),
+    has_jellyfin: bool,
 }
 
 /// (id, kind, term, created_at, last_check, found_at, found_names)
@@ -613,6 +619,9 @@ async fn library_page(
         folders_missing,
         enrich_provider: enrich::job_status(&st, enrich::JOB_PROVIDER).await,
         enrich_tmdb: enrich::job_status(&st, enrich::JOB_TMDB).await,
+        probe_on: crate::probe::enabled(&st.db).await,
+        probe_status: crate::probe::status(&st.db).await,
+        has_jellyfin: crate::jellyfin::conn(&st).await.is_some(),
         tmdb_parallel: enrich::TMDB_PARALLEL,
         tmdb_search: crate::tmdbmatch::mode(&st.db).await,
         has_tmdb_key: s::get_secret(&st.db, &st.key, s::SECRET_TMDB_API_KEY)
@@ -1119,6 +1128,43 @@ async fn tmdb_search_mode(State(st): State<AppState>, Form(f): Form<SearchModeFo
     }
 }
 
+async fn probe_toggle(State(st): State<AppState>, body: String) -> Response {
+    let on = form_value(&body, "on") == "1";
+    if let Err(e) = s::set(&st.db, crate::probe::ENABLED, if on { "1" } else { "0" }).await {
+        return redirect_with_msg("/library#probe", &format!("Saving failed: {e}"));
+    }
+    if !on {
+        crate::probe::clear(&st.db).await;
+    }
+    redirect_with_msg(
+        "/library",
+        if on {
+            "Jellyfin probing on: new movies and episodes get their tracks read as soon as Jellyfin has them."
+        } else {
+            "Jellyfin probing off; the waiting list is cleared."
+        },
+    )
+}
+
+async fn probe_backlog(State(st): State<AppState>) -> Response {
+    if !crate::probe::enabled(&st.db).await {
+        return redirect_with_msg("/library", "Turn Jellyfin probing on first.");
+    }
+    match crate::probe::add_backlog(&st).await {
+        Ok(0) => redirect_with_msg(
+            "/library",
+            "Nothing to do: Jellyfin knows the tracks of all your items.",
+        ),
+        Ok(n) => redirect_with_msg(
+            "/library",
+            &format!(
+                "{n} existing item(s) added to the list. About 30 an hour, never while someone is watching."
+            ),
+        ),
+        Err(e) => redirect_with_msg("/library", &format!("Jellyfin: {e}")),
+    }
+}
+
 async fn clear_title_ids(State(st): State<AppState>) -> Response {
     match crate::tmdbmatch::clear_title_ids(&st.db).await {
         Ok(n) => {
@@ -1350,7 +1396,14 @@ async fn live_stream(
         return (StatusCode::BAD_GATEWAY, text).into_response();
     }
     tracing::info!("Live TV: {name} started for {}", addr.ip());
-    let mut r = axum::body::Body::from_stream(resp.bytes_stream()).into_response();
+    // Counted while it streams, so Jellyfin probing waits (crate::probe).
+    let guard = crate::probe::LiveGuard::new();
+    use futures_util::StreamExt;
+    let body = resp.bytes_stream().map(move |chunk| {
+        let _keep = &guard;
+        chunk
+    });
+    let mut r = axum::body::Body::from_stream(body).into_response();
     let h = r.headers_mut();
     h.insert(header::CONTENT_TYPE, "video/mp2t".parse().expect("header"));
     h.insert(header::CACHE_CONTROL, "no-store".parse().expect("header"));

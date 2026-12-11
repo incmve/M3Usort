@@ -175,7 +175,7 @@ pub struct Line {
 
 /// Message starts that get their own colour on the Logs page (as the Python
 /// version's NOTICE lines did).
-const FILE_MARKS: &[&str] = &["Added: ", "Put back: ", "Overwritten: "];
+const FILE_MARKS: &[&str] = &["Added: ", "Put back: ", "Overwritten: ", "Probed: "];
 const NOTICE_MARKS: &[&str] = &[
     "M3Usort started: ",
     "Wanted found: ",

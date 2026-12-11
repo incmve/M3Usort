@@ -74,6 +74,26 @@
 })();
 </script>
 
+<h2 id="probe">Jellyfin: read tracks</h2>
+<div class="card">
+  {% if !has_jellyfin %}<p class="help" style="margin:0">Needs Jellyfin (Admin → Settings → Jellyfin).</p>{% else %}
+  <p style="margin-top:0">Jellyfin only learns a .strm item's audio and subtitle tracks the first time someone plays it, so some players (like a Chromecast) start without subtitles. With this on, M3Usort asks Jellyfin to read them for every new movie and episode, as soon as Jellyfin has it.</p>
+  <form method="post" action="/library/probe" class="actions" style="margin:0 0 .6rem">
+    <label style="display:flex;gap:.5rem;align-items:center;margin:0">
+      <input type="checkbox" name="on" value="1"{% if probe_on %} checked{% endif %} onchange="this.form.submit()"> Read tracks of new items
+    </label>
+    <noscript><button class="btn secondary" type="submit">Save</button></noscript>
+  </form>
+  {% if probe_on %}
+  <p class="help">Waiting: {{ probe_status.0 }} new, {{ probe_status.1 }} existing · done: {{ probe_status.2 }}. One at a time, never while someone is watching (Jellyfin or Live TV). Each read briefly uses one provider connection.</p>
+  <form method="post" action="/library/probe/backlog" class="actions" style="margin:0">
+    <span class="help">Your existing items: about 30 an hour, after new ones.</span>
+    <button class="btn secondary" type="submit">Read tracks of existing items</button>
+  </form>
+  {% endif %}
+  {% endif %}
+</div>
+
 <h2>Movies in library</h2>
 {% if movies.is_empty() %}<p>No movies yet. Use <em>Add</em> on the Movies page, or add a wanted term.</p>{% else %}
 <input type="search" class="libfilter" data-table="lib-movies" placeholder="Filter {{ movies.len() }} movies…">

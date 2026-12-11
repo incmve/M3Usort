@@ -411,6 +411,7 @@ pub fn spawn_scheduler(st: AppState) {
                 tracing::warn!("backup scheduler: {e:#}");
             }
             crate::jfcollections::process_pending(&st).await;
+            crate::probe::tick(&st).await;
             if let Err(e) = crate::notify::tick(&st).await {
                 tracing::warn!("notifications: {e:#}");
             }

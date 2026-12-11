@@ -17,6 +17,7 @@ mod localtime;
 mod logfile;
 mod notify;
 mod playlist;
+mod probe;
 mod pyimport;
 mod pymigrate;
 mod settings;
@@ -225,6 +226,7 @@ async fn start_app(
     tmdbmatch::ensure_table(&pool).await?;
     notify::ensure_tables(&pool).await?;
     jfcollections::ensure_tables(&pool).await?;
+    probe::ensure_table(&pool).await?;
     let state = web::AppState::new(pool, key, update).await?;
     catalog::spawn_scheduler(state.clone());
     Ok(web::app_router(state))

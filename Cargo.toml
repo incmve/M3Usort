@@ -1,9 +1,11 @@
 [package]
 name = "m3usort"
-version = "3.3.0"
+version = "3.4.0"
 edition = "2024"
 
 [dependencies]
+# StreamExt::map for the Live TV stream (already in the tree via reqwest/axum).
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 aes = "0.9.4"
 anyhow = "1.0.105"
 argon2 = "0.6.0"

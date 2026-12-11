@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.4.0
+
+- **Jellyfin: read tracks** (Library page, off by default): Jellyfin only knows a .strm item's audio and subtitle tracks after the first play, so a Chromecast can start without subtitles. With this on, M3Usort asks Jellyfin to read them for every new movie and episode as soon as Jellyfin has it — never while someone is watching (Jellyfin or Live TV). A button adds the existing items too (about 30 an hour). Each one shows in the logs as "Probed: …".
+
 ## 3.3.0
 
 - **Jellyfin collections**, managed by hand (admin): Jellyfin → Collections lists all collections, makes new ones, shows what's in them and removes movies from them. Collections you made in M3Usort can be deleted there; Jellyfin's own (like "Die Hard Collection") can't.

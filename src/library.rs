@@ -387,6 +387,10 @@ fn log_file(existed: bool, put_back: bool, folder: &str, file: &str) {
         "Added"
     };
     tracing::info!("{what}: {folder}/{file}");
+    if !existed {
+        // New or put back: let Jellyfin read its tracks (when probing is on).
+        crate::probe::enqueue_new(folder, file);
+    }
 }
 
 /// Writes missing (or, with `overwrite`, all) episode files. Returns files written.
