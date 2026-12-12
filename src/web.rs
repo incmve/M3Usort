@@ -470,7 +470,7 @@ struct LibraryTpl {
     tmdb_search: String,
     /// Jellyfin probing: on, (new waiting, existing waiting, done), Jellyfin set up
     probe_on: bool,
-    probe_status: (i64, i64, i64),
+    probe_status: crate::probe::Status,
     has_jellyfin: bool,
 }
 
@@ -1133,15 +1133,17 @@ async fn probe_toggle(State(st): State<AppState>, body: String) -> Response {
     if let Err(e) = s::set(&st.db, crate::probe::ENABLED, if on { "1" } else { "0" }).await {
         return redirect_with_msg("/library#probe", &format!("Saving failed: {e}"));
     }
-    if !on {
+    if on {
+        crate::probe::start_fill(&st);
+    } else {
         crate::probe::clear_auto(&st.db).await;
     }
     redirect_with_msg(
         "/library",
         if on {
-            "Reading tracks of new items is on: read once Jellyfin has them and a connection has been free for 10 minutes."
+            "Reading tracks is on: new items once Jellyfin has them, then all existing items (5 a minute), whenever a connection has been free for 10 minutes."
         } else {
-            "Reading tracks of new items is off; new items still waiting are taken off the list."
+            "Reading tracks is off; the automatic list is cleared (Read tracks presses still go ahead)."
         },
     )
 }

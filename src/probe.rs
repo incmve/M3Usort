@@ -7,11 +7,14 @@
 //! tracks without anyone watching (checked in Jellyfin's MediaSourceManager:
 //! .strm items always get a refresh with EnableRemoteContentProbe).
 //!
-//! Two ways onto the waiting list:
+//! Three ways onto the waiting list, read in this order:
+//! - "Read tracks" on the Jellyfin page: one movie or all episodes of one show,
+//!   also when the automatic part is off (priority 2);
 //! - automatic (setting `jellyfin_probe`, off by default): every .strm M3Usort
 //!   adds or puts back, read once Jellyfin has it (priority 0);
-//! - "Read tracks" on the Jellyfin page: one movie or all episodes of one show,
-//!   also when the automatic part is off (priority 2).
+//! - automatic, existing items: every M3Usort .strm in Jellyfin without tracks,
+//!   collected when switched on and once a day (priority 1), 5 a minute. Items
+//!   that fail 3 times stay on the list as unreadable for 30 days.
 //!
 //! Every read briefly uses a provider connection, so a read only starts when a
 //! connection has been free for 10 minutes in a row (switching episodes doesn't
@@ -45,8 +48,14 @@ const PAUSE: Duration = Duration::from_secs(5);
 const QUIET_SECS: i64 = 600;
 /// Provider count older than this is not trusted.
 const PROVIDER_MAX_AGE: i64 = 120;
+/// Existing items per tick: 300 an hour, ~5,000 in about 17 hours.
+const EXISTING_PER_TICK: usize = 5;
+/// Existing items are collected again this often.
+const FILL_EVERY_SECS: i64 = 86_400;
+/// A failed existing item is left alone this long before trying again.
+const UNREADABLE_SECS: i64 = 30 * 86_400;
 const AUTO: i64 = 0;
-const MANUAL: i64 = 2;
+const EXISTING: i64 = 1;
 const MAX_TRIES: i64 = 3;
 /// An item Jellyfin still doesn't have after this long is dropped.
 const WAIT_DAYS: i64 = 7;
@@ -72,8 +81,8 @@ impl Drop for LiveGuard {
 static DB: OnceLock<SqlitePool> = OnceLock::new();
 
 pub async fn ensure_table(db: &SqlitePool) -> anyhow::Result<()> {
-    // priority 0 = automatic (new item), 2 = "Read tracks" button (jf_id known).
-    // Automatic items are looked up by folder/file once Jellyfin has them.
+    // priority 0 = new item, 1 = existing item, 2 = "Read tracks" button (jf_id
+    // known for 1 and 2). New items are looked up by folder/file once Jellyfin has them.
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS probe_queue (
             folder TEXT NOT NULL, file TEXT NOT NULL,
@@ -84,10 +93,6 @@ pub async fn ensure_table(db: &SqlitePool) -> anyhow::Result<()> {
     )
     .execute(db)
     .await?;
-    // 3.4.0 betas had a "read existing items" list (priority 1); it's gone.
-    sqlx::query("DELETE FROM probe_queue WHERE priority = 1")
-        .execute(db)
-        .await?;
     let _ = DB.set(db.clone());
     Ok(())
 }
@@ -117,32 +122,62 @@ pub fn enqueue_new(folder: &str, file: &str) {
     });
 }
 
-/// (waiting new, waiting from "Read tracks", done in total)
-pub async fn status(db: &SqlitePool) -> (i64, i64, i64) {
-    let row: (i64, i64) = sqlx::query_as(
-        "SELECT COALESCE(SUM(priority = 0), 0), COALESCE(SUM(priority = 2), 0) FROM probe_queue",
+pub struct Status {
+    pub new: i64,
+    pub manual: i64,
+    pub existing: i64,
+    pub unreadable: i64,
+    pub done: i64,
+}
+
+impl Status {
+    /// "about 17 hours" of free-connection time for the existing items.
+    pub fn eta(&self) -> String {
+        let per_hour = (EXISTING_PER_TICK * 60) as i64;
+        let hours = (self.existing + per_hour - 1) / per_hour;
+        match hours {
+            0 => String::new(),
+            1 => "about 1 hour".into(),
+            h => format!("about {h} hours"),
+        }
+    }
+}
+
+pub async fn status(db: &SqlitePool) -> Status {
+    let row: (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT COALESCE(SUM(priority = 0), 0), COALESCE(SUM(priority = 2), 0),
+                COALESCE(SUM(priority = 1 AND tries < ?), 0), COALESCE(SUM(priority = 1 AND tries >= ?), 0)
+         FROM probe_queue",
     )
+    .bind(MAX_TRIES)
+    .bind(MAX_TRIES)
     .fetch_one(db)
     .await
-    .unwrap_or((0, 0));
+    .unwrap_or((0, 0, 0, 0));
     let done = s::get(db, DONE_COUNT)
         .await
         .ok()
         .flatten()
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
-    (row.0, row.1, done)
+    Status {
+        new: row.0,
+        manual: row.1,
+        existing: row.2,
+        unreadable: row.3,
+        done,
+    }
 }
 
-/// Automatic part switched off: forget the new items still waiting.
+/// Automatic part switched off: forget the new and existing items still waiting.
 pub async fn clear_auto(db: &SqlitePool) {
-    let _ = sqlx::query("DELETE FROM probe_queue WHERE priority = 0")
+    let _ = sqlx::query("DELETE FROM probe_queue WHERE priority IN (0, 1)")
         .execute(db)
         .await;
 }
 
 async fn count_done(db: &SqlitePool) {
-    let (_, _, done) = status(db).await;
+    let done = status(db).await.done;
     let _ = s::set(db, DONE_COUNT, &(done + 1).to_string()).await;
 }
 
@@ -369,7 +404,23 @@ async fn drop_row(db: &SqlitePool, folder: &str, file: &str) {
 
 async fn failed(db: &SqlitePool, r: &Row, why: &str) {
     let tries = r.5 + 1;
-    if tries >= MAX_TRIES {
+    if tries >= MAX_TRIES && r.2 == EXISTING {
+        // Keep it (as unreadable) so the daily collection doesn't add it again.
+        tracing::warn!(
+            "Probe failed {tries}×, skipping for 30 days: {}/{}: {why}",
+            r.0,
+            r.1
+        );
+        let _ = sqlx::query(
+            "UPDATE probe_queue SET tries = ?, next_try = ? WHERE folder = ? AND file = ?",
+        )
+        .bind(tries)
+        .bind(now_secs() + UNREADABLE_SECS)
+        .bind(&r.0)
+        .bind(&r.1)
+        .execute(db)
+        .await;
+    } else if tries >= MAX_TRIES {
         tracing::warn!("Probe failed {tries}×, giving up: {}/{}: {why}", r.0, r.1);
         drop_row(db, &r.0, &r.1).await;
     } else {
@@ -407,10 +458,14 @@ pub async fn tick(st: &AppState) {
     let Ok(_one) = BUSY.try_lock() else { return };
     let auto_on = enabled(&st.db).await;
     let now = now_secs();
-    // "Read tracks" items first, then new ones (only while the automatic part is on).
+    if auto_on {
+        fill_existing_daily(st).await;
+    }
+    // "Read tracks" items first, then new, then existing (those two only while on).
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT folder, file, priority, jf_id, added_at, tries FROM probe_queue
-         WHERE next_try <= ? AND (priority = 2 OR ?) ORDER BY priority DESC, added_at LIMIT 200",
+         WHERE next_try <= ? AND (priority = 2 OR ?)
+         ORDER BY CASE priority WHEN 2 THEN 0 WHEN 0 THEN 1 ELSE 2 END, added_at LIMIT 200",
     )
     .bind(now)
     .bind(auto_on)
@@ -443,12 +498,18 @@ pub async fn tick(st: &AppState) {
         }
     };
 
-    let mut done = 0;
+    let (mut done, mut existing) = (0, 0);
     for r in &rows {
         if done >= PER_TICK {
             break;
         }
-        let id = if r.2 == MANUAL {
+        if r.2 == EXISTING {
+            if existing >= EXISTING_PER_TICK {
+                break; // existing items come last
+            }
+            existing += 1;
+        }
+        let id = if r.2 != AUTO {
             let Some(id) = r.3.clone() else {
                 drop_row(&st.db, &r.0, &r.1).await;
                 continue;
@@ -488,6 +549,80 @@ pub async fn tick(st: &AppState) {
         done += 1;
         read(st, &c, &user, r, &id).await;
     }
+}
+
+/// Collect existing items when switched on (first tick) and once a day after.
+async fn fill_existing_daily(st: &AppState) {
+    static LAST_FILL: AtomicI64 = AtomicI64::new(0);
+    let now = now_secs();
+    if now - LAST_FILL.load(SeqCst) < FILL_EVERY_SECS {
+        return;
+    }
+    LAST_FILL.store(now, SeqCst);
+    match fill_existing(st).await {
+        Ok(0) => {}
+        Ok(n) => tracing::info!("Read tracks: {n} existing item(s) added to the list"),
+        Err(e) => tracing::warn!("Read tracks: existing items not collected: {e}"),
+    }
+}
+
+/// Every .strm movie/episode in Jellyfin from M3Usort's library without tracks
+/// goes on the list (behind new items). Returns how many were added.
+async fn fill_existing(st: &AppState) -> Result<usize, String> {
+    let c = conn(st).await.ok_or("Jellyfin is not set up")?;
+    let user = admin_user(st, &c).await.ok_or("Jellyfin has no users")?;
+    let items = c
+        .items(
+            st,
+            &[
+                ("IncludeItemTypes", "Movie,Episode"),
+                ("userId", user.as_str()),
+                ("Fields", "Path,MediaStreams"),
+                ("EnableImages", "false"),
+            ],
+        )
+        .await?;
+    let ours: std::collections::HashSet<String> = sqlx::query_scalar(
+        "SELECT folder FROM library_movies UNION SELECT folder FROM library_series",
+    )
+    .fetch_all(&st.db)
+    .await
+    .map_err(|e| e.to_string())?
+    .into_iter()
+    .collect();
+    let now = now_secs();
+    let mut n = 0;
+    for it in items {
+        let Some((folder, file)) = key_of(&text(&it, "Path")) else {
+            continue;
+        };
+        if !ours.contains(&folder) || has_tracks(&it) {
+            continue;
+        }
+        let r = sqlx::query(
+            "INSERT OR IGNORE INTO probe_queue (folder, file, priority, jf_id, added_at) VALUES (?, ?, 1, ?, ?)",
+        )
+        .bind(&folder)
+        .bind(&file)
+        .bind(text(&it, "Id"))
+        .bind(now)
+        .execute(&st.db)
+        .await
+        .map_err(|e| e.to_string())?;
+        n += r.rows_affected() as usize;
+    }
+    Ok(n)
+}
+
+/// Switched on: collect the existing items right away (not at the next tick).
+pub fn start_fill(st: &AppState) {
+    let st = st.clone();
+    tokio::spawn(async move {
+        match fill_existing(&st).await {
+            Ok(n) => tracing::info!("Read tracks: {n} existing item(s) added to the list"),
+            Err(e) => tracing::warn!("Read tracks: existing items not collected: {e}"),
+        }
+    });
 }
 
 /// "Read tracks" on the Jellyfin page: a movie, or every episode of a show, goes
@@ -599,6 +734,20 @@ mod tests {
         assert_eq!(quiet_rule(1, 2, 1000, 1600), (true, 1000));
         // Unknown maximum counts as 1: only when nothing plays.
         assert_eq!(quiet_rule(1, 1, 1000, 9999), (false, 0));
+    }
+
+    #[test]
+    fn eta_for_existing_items() {
+        let st = |existing| Status {
+            new: 0,
+            manual: 0,
+            existing,
+            unreadable: 0,
+            done: 0,
+        };
+        assert_eq!(st(0).eta(), "");
+        assert_eq!(st(250).eta(), "about 1 hour");
+        assert_eq!(st(5083).eta(), "about 17 hours");
     }
 
     #[test]

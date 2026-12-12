@@ -77,14 +77,15 @@
 <h2 id="probe">Jellyfin: read tracks</h2>
 <div class="card">
   {% if !has_jellyfin %}<p class="help" style="margin:0">Needs Jellyfin (Admin → Settings → Jellyfin).</p>{% else %}
-  <p style="margin-top:0">Jellyfin only learns a .strm item's audio and subtitle tracks the first time someone plays it, so some players (like a Chromecast) start without subtitles. With this on, M3Usort asks Jellyfin to read them for every new movie and episode once Jellyfin has it.</p>
+  <p style="margin-top:0">Jellyfin only learns a .strm item's audio and subtitle tracks the first time someone plays it, so some players (like a Chromecast) start without subtitles. With this on, M3Usort asks Jellyfin to read them: new movies and episodes first, then everything already in your library.</p>
   <form method="post" action="/library/probe" class="actions" style="margin:0 0 .6rem">
     <label style="display:flex;gap:.5rem;align-items:center;margin:0">
-      <input type="checkbox" name="on" value="1"{% if probe_on %} checked{% endif %} onchange="this.form.submit()"> Read tracks of new items
+      <input type="checkbox" name="on" value="1"{% if probe_on %} checked{% endif %} onchange="this.form.submit()"> Read tracks of all items
     </label>
     <noscript><button class="btn secondary" type="submit">Save</button></noscript>
   </form>
-  <p class="help" style="margin-bottom:0">Waiting: {{ probe_status.0 }} new, {{ probe_status.1 }} from "Read tracks" · done: {{ probe_status.2 }}. Each read briefly uses one provider connection, so it only starts once a connection has been free for 10 minutes (switching episodes doesn't count). For an existing movie or show: <em>Read tracks</em> on the <a href="/admin/jellyfin">Jellyfin page</a>.</p>
+  <p class="help" style="margin-bottom:.4rem">Waiting: {{ probe_status.new }} new, {{ probe_status.existing }} existing{% if probe_status.existing > 0 %} ({{ probe_status.eta() }} of free connection time){% endif %}, {{ probe_status.manual }} from "Read tracks" · done: {{ probe_status.done }}{% if probe_status.unreadable > 0 %} · {{ probe_status.unreadable }} unreadable (tried 3×, again in 30 days){% endif %}.</p>
+  <p class="help" style="margin:0">Each read briefly uses one provider connection, so it only starts once a connection has been free for 10 minutes (switching episodes doesn't count). New items up to 10 a minute, existing ones 5 a minute. To do one movie or show first: <em>Read tracks</em> on the <a href="/admin/jellyfin">Jellyfin page</a>.</p>
   {% endif %}
 </div>
 
