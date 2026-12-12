@@ -184,6 +184,7 @@ pub fn app_router(state: AppState) -> Router {
         .route("/jellyfin/img/{id}", get(jellyfin_img))
         .route("/jellyfin/seasons/{id}", get(jellyfin_seasons))
         .route("/jellyfin/remove/{id}", post(jellyfin_remove))
+        .route("/jellyfin/read/{id}", post(jellyfin_read))
         .route("/jellyfin/collections", get(collections_page))
         .route("/jellyfin/collections/new", post(collection_new))
         .route(
@@ -204,7 +205,6 @@ pub fn app_router(state: AppState) -> Router {
         .route("/enrich/{job}", post(enrich_run))
         .route("/enrich/search-mode", post(tmdb_search_mode))
         .route("/library/probe", post(probe_toggle))
-        .route("/library/probe/backlog", post(probe_backlog))
         .route("/enrich/clear-title-ids", post(clear_title_ids))
         .route("/api/enrich-status", get(enrich_status))
         .route("/playlist", get(playlist_page))
@@ -1134,34 +1134,25 @@ async fn probe_toggle(State(st): State<AppState>, body: String) -> Response {
         return redirect_with_msg("/library#probe", &format!("Saving failed: {e}"));
     }
     if !on {
-        crate::probe::clear(&st.db).await;
+        crate::probe::clear_auto(&st.db).await;
     }
     redirect_with_msg(
         "/library",
         if on {
-            "Jellyfin probing on: new movies and episodes get their tracks read as soon as Jellyfin has them."
+            "Reading tracks of new items is on: read once Jellyfin has them and a connection has been free for 10 minutes."
         } else {
-            "Jellyfin probing off; the waiting list is cleared."
+            "Reading tracks of new items is off; new items still waiting are taken off the list."
         },
     )
 }
 
-async fn probe_backlog(State(st): State<AppState>) -> Response {
-    if !crate::probe::enabled(&st.db).await {
-        return redirect_with_msg("/library", "Turn Jellyfin probing on first.");
+async fn jellyfin_read(State(st): State<AppState>, Path(id): Path<String>) -> Response {
+    if !crate::jellyfin::valid_id(&id) {
+        return Json(serde_json::json!({"ok": false, "message": "invalid id"})).into_response();
     }
-    match crate::probe::add_backlog(&st).await {
-        Ok(0) => redirect_with_msg(
-            "/library",
-            "Nothing to do: Jellyfin knows the tracks of all your items.",
-        ),
-        Ok(n) => redirect_with_msg(
-            "/library",
-            &format!(
-                "{n} existing item(s) added to the list. About 30 an hour, never while someone is watching."
-            ),
-        ),
-        Err(e) => redirect_with_msg("/library", &format!("Jellyfin: {e}")),
+    match crate::probe::add_item(&st, &id).await {
+        Ok(m) => Json(serde_json::json!({"ok": true, "message": m})).into_response(),
+        Err(e) => Json(serde_json::json!({"ok": false, "message": e})).into_response(),
     }
 }
 

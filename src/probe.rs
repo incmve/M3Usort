@@ -1,4 +1,4 @@
-//! Let Jellyfin read the tracks (video, audio, subtitles) of new .strm items.
+//! Let Jellyfin read the tracks (video, audio, subtitles) of .strm items.
 //!
 //! Jellyfin never looks inside a .strm file during a library scan; it only learns
 //! the audio and subtitle tracks the first time someone presses play. Some
@@ -7,15 +7,17 @@
 //! tracks without anyone watching (checked in Jellyfin's MediaSourceManager:
 //! .strm items always get a refresh with EnableRemoteContentProbe).
 //!
-//! Off by default (setting `jellyfin_probe`). When on:
-//! - every .strm M3Usort adds or puts back goes on a waiting list;
-//! - once Jellyfin knows the item, it is probed unless Jellyfin already has its
-//!   tracks; the result is checked, failures are tried again (3 times);
-//! - "Probe existing items" adds the library's unprobed items once, behind new ones.
+//! Two ways onto the waiting list:
+//! - automatic (setting `jellyfin_probe`, off by default): every .strm M3Usort
+//!   adds or puts back, read once Jellyfin has it (priority 0);
+//! - "Read tracks" on the Jellyfin page: one movie or all episodes of one show,
+//!   also when the automatic part is off (priority 2).
 //!
-//! Brakes, as every probe briefly uses a provider connection: one at a time,
-//! 5 s apart, existing items at most 30 an hour, and never while someone is
-//! watching (a Jellyfin session playing, or a Live TV stream in M3Usort).
+//! Every read briefly uses a provider connection, so a read only starts when a
+//! connection has been free for 10 minutes in a row (switching episodes doesn't
+//! count as free). In use = the higher of what M3Usort sees (Jellyfin sessions
+//! playing + Live TV streams here) and the provider's own fresh count; free =
+//! in use + 1 <= the account's maximum. Then up to 10 a minute, 5 s apart.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -36,11 +38,15 @@ use crate::web::AppState;
 pub const ENABLED: &str = "jellyfin_probe";
 const DONE_COUNT: &str = "jellyfin_probe_done";
 
-/// New items per scheduler tick (one tick a minute), 5 s apart.
-const NEW_PER_TICK: usize = 10;
+/// Reads per scheduler tick (one tick a minute), 5 s apart.
+const PER_TICK: usize = 10;
 const PAUSE: Duration = Duration::from_secs(5);
-/// Existing items: at most one per 2 minutes (30 an hour).
-const BACKLOG_EVERY_SECS: i64 = 120;
+/// A connection must have been free this long before a read starts.
+const QUIET_SECS: i64 = 600;
+/// Provider count older than this is not trusted.
+const PROVIDER_MAX_AGE: i64 = 120;
+const AUTO: i64 = 0;
+const MANUAL: i64 = 2;
 const MAX_TRIES: i64 = 3;
 /// An item Jellyfin still doesn't have after this long is dropped.
 const WAIT_DAYS: i64 = 7;
@@ -66,8 +72,8 @@ impl Drop for LiveGuard {
 static DB: OnceLock<SqlitePool> = OnceLock::new();
 
 pub async fn ensure_table(db: &SqlitePool) -> anyhow::Result<()> {
-    // priority 0 = new item, 1 = existing (backlog). jf_id is known for backlog
-    // items; new ones are looked up by folder/file once Jellyfin has them.
+    // priority 0 = automatic (new item), 2 = "Read tracks" button (jf_id known).
+    // Automatic items are looked up by folder/file once Jellyfin has them.
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS probe_queue (
             folder TEXT NOT NULL, file TEXT NOT NULL,
@@ -78,6 +84,10 @@ pub async fn ensure_table(db: &SqlitePool) -> anyhow::Result<()> {
     )
     .execute(db)
     .await?;
+    // 3.4.0 betas had a "read existing items" list (priority 1); it's gone.
+    sqlx::query("DELETE FROM probe_queue WHERE priority = 1")
+        .execute(db)
+        .await?;
     let _ = DB.set(db.clone());
     Ok(())
 }
@@ -107,10 +117,10 @@ pub fn enqueue_new(folder: &str, file: &str) {
     });
 }
 
-/// (waiting new, waiting existing, done in total)
+/// (waiting new, waiting from "Read tracks", done in total)
 pub async fn status(db: &SqlitePool) -> (i64, i64, i64) {
     let row: (i64, i64) = sqlx::query_as(
-        "SELECT COALESCE(SUM(priority = 0), 0), COALESCE(SUM(priority = 1), 0) FROM probe_queue",
+        "SELECT COALESCE(SUM(priority = 0), 0), COALESCE(SUM(priority = 2), 0) FROM probe_queue",
     )
     .fetch_one(db)
     .await
@@ -124,8 +134,11 @@ pub async fn status(db: &SqlitePool) -> (i64, i64, i64) {
     (row.0, row.1, done)
 }
 
-pub async fn clear(db: &SqlitePool) {
-    let _ = sqlx::query("DELETE FROM probe_queue").execute(db).await;
+/// Automatic part switched off: forget the new items still waiting.
+pub async fn clear_auto(db: &SqlitePool) {
+    let _ = sqlx::query("DELETE FROM probe_queue WHERE priority = 0")
+        .execute(db)
+        .await;
 }
 
 async fn count_done(db: &SqlitePool) {
@@ -191,21 +204,85 @@ async fn admin_user(st: &AppState, c: &Conn) -> Option<String> {
         .filter(|id| !id.is_empty())
 }
 
-/// Someone is watching: a Jellyfin session playing, or a Live TV stream here.
-async fn someone_watching(st: &AppState, c: &Conn) -> bool {
-    if LIVE_STREAMS.load(SeqCst) > 0 {
-        return true;
-    }
-    match c
+/// Streams M3Usort sees: Jellyfin sessions playing something + Live TV here.
+/// None when Jellyfin can't tell (then nothing is read).
+async fn ours_in_use(st: &AppState, c: &Conn) -> Option<i64> {
+    let v = c
         .get_json(st, "/Sessions", &[("activeWithinSeconds", "960")])
         .await
-    {
-        Ok(v) => v.as_array().is_some_and(|a| {
-            a.iter()
-                .any(|s| s.get("NowPlayingItem").is_some_and(|n| !n.is_null()))
-        }),
-        Err(_) => true, // can't tell: don't risk it
+        .ok()?;
+    let playing = v.as_array().map_or(0, |a| {
+        a.iter()
+            .filter(|s| s.get("NowPlayingItem").is_some_and(|n| !n.is_null()))
+            .count()
+    });
+    Some((playing + LIVE_STREAMS.load(SeqCst)) as i64)
+}
+
+/// Allowed connections; unknown counts as 1 (then only when nothing plays).
+async fn max_connections(db: &SqlitePool) -> i64 {
+    crate::account::connections(db)
+        .await
+        .1
+        .filter(|m| *m > 0)
+        .unwrap_or(1)
+}
+
+/// The provider's own count, asked fresh; None when the answer is missing or old.
+async fn provider_in_use(st: &AppState) -> Option<i64> {
+    crate::account::fresh(st).await;
+    let a = crate::account::load(&st.db).await?;
+    if !a.error.is_empty() || now_secs() - a.checked > PROVIDER_MAX_AGE {
+        return None;
     }
+    a.active_cons.trim().parse().ok()
+}
+
+/// When a connection became free (unix), 0 = not free.
+static FREE_SINCE: AtomicI64 = AtomicI64::new(0);
+
+/// Given connections in use, the maximum, when one became free and now:
+/// (may read, new free-since).
+fn quiet_rule(in_use: i64, max: i64, free_since: i64, now: i64) -> (bool, i64) {
+    if in_use + 1 > max {
+        (false, 0)
+    } else if free_since == 0 {
+        (false, now)
+    } else {
+        (now - free_since >= QUIET_SECS, free_since)
+    }
+}
+
+/// A connection has been free for 10 minutes in a row (asks the provider last).
+async fn connection_free(st: &AppState, c: &Conn) -> bool {
+    let Some(ours) = ours_in_use(st, c).await else {
+        FREE_SINCE.store(0, SeqCst);
+        return false;
+    };
+    let max = max_connections(&st.db).await;
+    let (ok, since) = quiet_rule(ours, max, FREE_SINCE.load(SeqCst), now_secs());
+    FREE_SINCE.store(since, SeqCst);
+    if !ok {
+        return false;
+    }
+    let theirs = provider_in_use(st).await.unwrap_or(0);
+    if ours.max(theirs) + 1 > max {
+        FREE_SINCE.store(0, SeqCst);
+        return false;
+    }
+    true
+}
+
+/// Between reads of one batch: still a free connection (M3Usort's own count).
+async fn still_free(st: &AppState, c: &Conn) -> bool {
+    let ok = match ours_in_use(st, c).await {
+        Some(n) => n < max_connections(&st.db).await,
+        None => false,
+    };
+    if !ok {
+        FREE_SINCE.store(0, SeqCst);
+    }
+    ok
 }
 
 /// Jellyfin's movies and episodes made since `since` (unix), by (folder, file).
@@ -313,20 +390,30 @@ async fn failed(db: &SqlitePool, r: &Row, why: &str) {
     }
 }
 
+async fn read(st: &AppState, c: &Conn, user: &str, r: &Row, id: &str) {
+    match probe_one(st, c, user, id).await {
+        Ok(after) => {
+            tracing::info!("Probed: {}/{} ({})", r.0, r.1, tracks_text(&after));
+            drop_row(&st.db, &r.0, &r.1).await;
+            count_done(&st.db).await;
+        }
+        Err(e) => failed(&st.db, r, &e).await,
+    }
+}
+
 /// Scheduler hook (every minute).
 pub async fn tick(st: &AppState) {
     static BUSY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    static LAST_BACKLOG: AtomicI64 = AtomicI64::new(0);
     let Ok(_one) = BUSY.try_lock() else { return };
-    if !enabled(&st.db).await {
-        return;
-    }
+    let auto_on = enabled(&st.db).await;
     let now = now_secs();
+    // "Read tracks" items first, then new ones (only while the automatic part is on).
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT folder, file, priority, jf_id, added_at, tries FROM probe_queue
-         WHERE next_try <= ? ORDER BY priority, added_at LIMIT 200",
+         WHERE next_try <= ? AND (priority = 2 OR ?) ORDER BY priority DESC, added_at LIMIT 200",
     )
     .bind(now)
+    .bind(auto_on)
     .fetch_all(&st.db)
     .await
     .unwrap_or_default();
@@ -337,23 +424,44 @@ pub async fn tick(st: &AppState) {
     let Some(user) = admin_user(st, &c).await else {
         return;
     };
-    if someone_watching(st, &c).await {
+    if !connection_free(st, &c).await {
         return;
     }
 
-    // New items: look them up by folder/file among Jellyfin's recent items.
-    let new: Vec<&Row> = rows.iter().filter(|r| r.2 == 0).collect();
-    let mut probed = 0;
-    if !new.is_empty() {
-        let oldest = new.iter().map(|r| r.4).min().unwrap_or(now);
-        let found = match recent_items(st, &c, &user, oldest).await {
+    // Automatic items are found by folder/file among Jellyfin's recent items.
+    let auto: Vec<&Row> = rows.iter().filter(|r| r.2 == AUTO).collect();
+    let found = if auto.is_empty() {
+        HashMap::new()
+    } else {
+        let oldest = auto.iter().map(|r| r.4).min().unwrap_or(now);
+        match recent_items(st, &c, &user, oldest).await {
             Ok(v) => v,
             Err(e) => {
                 tracing::debug!("probe: Jellyfin items not read: {e}");
-                return;
+                HashMap::new()
             }
-        };
-        for r in new {
+        }
+    };
+
+    let mut done = 0;
+    for r in &rows {
+        if done >= PER_TICK {
+            break;
+        }
+        let id = if r.2 == MANUAL {
+            let Some(id) = r.3.clone() else {
+                drop_row(&st.db, &r.0, &r.1).await;
+                continue;
+            };
+            match item(st, &c, &user, &id).await {
+                Some(it) if !has_tracks(&it) => id,
+                // gone from Jellyfin, or it knows the tracks already
+                _ => {
+                    drop_row(&st.db, &r.0, &r.1).await;
+                    continue;
+                }
+            }
+        } else {
             let Some(it) = found.get(&(r.0.clone(), r.1.clone())) else {
                 if now - r.4 > WAIT_DAYS * 86_400 {
                     tracing::warn!(
@@ -369,103 +477,90 @@ pub async fn tick(st: &AppState) {
                 drop_row(&st.db, &r.0, &r.1).await; // Jellyfin already knows them
                 continue;
             }
-            if probed >= NEW_PER_TICK {
-                break;
-            }
-            if probed > 0 {
-                tokio::time::sleep(PAUSE).await;
-                if someone_watching(st, &c).await {
-                    return;
-                }
-            }
-            probed += 1;
-            let id = text(it, "Id");
-            match probe_one(st, &c, &user, &id).await {
-                Ok(after) => {
-                    tracing::info!("Probed: {}/{} ({})", r.0, r.1, tracks_text(&after));
-                    drop_row(&st.db, &r.0, &r.1).await;
-                    count_done(&st.db).await;
-                }
-                Err(e) => failed(&st.db, r, &e).await,
+            text(it, "Id")
+        };
+        if done > 0 {
+            tokio::time::sleep(PAUSE).await;
+            if !still_free(st, &c).await {
+                return;
             }
         }
-    }
-
-    // Existing items: one at most every 2 minutes, only when no new one was probed.
-    if probed > 0 || now - LAST_BACKLOG.load(SeqCst) < BACKLOG_EVERY_SECS {
-        return;
-    }
-    let Some(r) = rows.iter().find(|r| r.2 == 1) else {
-        return;
-    };
-    LAST_BACKLOG.store(now, SeqCst);
-    let Some(id) = r.3.clone() else {
-        drop_row(&st.db, &r.0, &r.1).await;
-        return;
-    };
-    match item(st, &c, &user, &id).await {
-        None => drop_row(&st.db, &r.0, &r.1).await, // gone from Jellyfin
-        Some(it) if has_tracks(&it) => drop_row(&st.db, &r.0, &r.1).await,
-        Some(_) => match probe_one(st, &c, &user, &id).await {
-            Ok(after) => {
-                tracing::info!("Probed: {}/{} ({})", r.0, r.1, tracks_text(&after));
-                drop_row(&st.db, &r.0, &r.1).await;
-                count_done(&st.db).await;
-            }
-            Err(e) => failed(&st.db, r, &e).await,
-        },
+        done += 1;
+        read(st, &c, &user, r, &id).await;
     }
 }
 
-/// "Probe existing items": every .strm movie/episode in Jellyfin from M3Usort's
-/// library without known tracks goes on the list (behind new items).
-pub async fn add_backlog(st: &AppState) -> Result<usize, String> {
+/// "Read tracks" on the Jellyfin page: a movie, or every episode of a show, goes
+/// on the list (also when the automatic part is off). Returns a message.
+pub async fn add_item(st: &AppState, id: &str) -> Result<String, String> {
     let c = conn(st)
         .await
         .ok_or("Jellyfin is not set up (Admin → Settings → Jellyfin).")?;
     let user = admin_user(st, &c).await.ok_or("Jellyfin has no users")?;
-    let items = c
-        .items(
+    let it = item(st, &c, &user, id)
+        .await
+        .ok_or("Jellyfin doesn't have this item (any more)")?;
+    let series = text(&it, "Type") == "Series";
+    let items = if series {
+        c.items(
             st,
             &[
-                ("IncludeItemTypes", "Movie,Episode"),
+                ("ParentId", id),
+                ("IncludeItemTypes", "Episode"),
                 ("userId", user.as_str()),
                 ("Fields", "Path,MediaStreams"),
                 ("EnableImages", "false"),
             ],
         )
-        .await?;
-    let mut ours: std::collections::HashSet<String> = sqlx::query_scalar(
-        "SELECT folder FROM library_movies UNION SELECT folder FROM library_series",
-    )
-    .fetch_all(&st.db)
-    .await
-    .map_err(|e| e.to_string())?
-    .into_iter()
-    .collect();
-    ours.shrink_to_fit();
+        .await?
+    } else {
+        vec![it]
+    };
     let now = now_secs();
-    let mut n = 0;
-    for it in items {
-        let Some((folder, file)) = key_of(&text(&it, "Path")) else {
-            continue;
+    let (mut queued, mut known) = (0, 0);
+    for i in &items {
+        let Some((folder, file)) = key_of(&text(i, "Path")) else {
+            continue; // not a .strm
         };
-        if !ours.contains(&folder) || has_tracks(&it) {
+        if has_tracks(i) {
+            known += 1;
             continue;
         }
-        let r = sqlx::query(
-            "INSERT OR IGNORE INTO probe_queue (folder, file, priority, jf_id, added_at) VALUES (?, ?, 1, ?, ?)",
+        sqlx::query(
+            "INSERT INTO probe_queue (folder, file, priority, jf_id, added_at) VALUES (?, ?, 2, ?, ?)
+             ON CONFLICT(folder, file) DO UPDATE SET priority = 2, jf_id = excluded.jf_id, tries = 0, next_try = 0",
         )
         .bind(&folder)
         .bind(&file)
-        .bind(text(&it, "Id"))
+        .bind(text(i, "Id"))
         .bind(now)
         .execute(&st.db)
         .await
         .map_err(|e| e.to_string())?;
-        n += r.rows_affected() as usize;
+        queued += 1;
     }
-    Ok(n)
+    Ok(read_message(series, queued, known))
+}
+
+fn read_message(series: bool, queued: usize, known: usize) -> String {
+    match (queued, known) {
+        (0, 0) => "Nothing to read: no .strm files.".into(),
+        (0, k) if series => format!("Nothing to do: all {k} episodes already have their tracks."),
+        (0, _) => "Nothing to do: Jellyfin already has this movie's tracks.".into(),
+        (q, k) => {
+            let what = match (series, q) {
+                (true, 1) => "1 episode".to_string(),
+                (true, n) => format!("{n} episodes"),
+                (false, _) => "This movie".to_string(),
+            };
+            let mut m =
+                format!("{what} on the list. Read once a connection has been free for 10 minutes.");
+            if k > 0 {
+                m.push_str(&format!(" {k} already had their tracks."));
+            }
+            m
+        }
+    }
 }
 
 #[cfg(test)]
@@ -492,5 +587,30 @@ mod tests {
         assert!(has_tracks(&v));
         assert_eq!(tracks_text(&v), "video, 2 audio, 1 subtitle");
         assert!(!has_tracks(&json!({"MediaStreams": []})));
+    }
+
+    #[test]
+    fn reads_only_after_ten_quiet_minutes() {
+        // 2 of 2 in use: not free, timer reset.
+        assert_eq!(quiet_rule(2, 2, 500, 1000), (false, 0));
+        // 1 of 2: free from now on, but not yet 10 minutes.
+        assert_eq!(quiet_rule(1, 2, 0, 1000), (false, 1000));
+        assert_eq!(quiet_rule(0, 2, 1000, 1599), (false, 1000));
+        assert_eq!(quiet_rule(1, 2, 1000, 1600), (true, 1000));
+        // Unknown maximum counts as 1: only when nothing plays.
+        assert_eq!(quiet_rule(1, 1, 1000, 9999), (false, 0));
+    }
+
+    #[test]
+    fn button_messages() {
+        assert_eq!(
+            read_message(true, 12, 3),
+            "12 episodes on the list. Read once a connection has been free for 10 minutes. 3 already had their tracks."
+        );
+        assert_eq!(
+            read_message(false, 0, 1),
+            "Nothing to do: Jellyfin already has this movie's tracks."
+        );
+        assert_eq!(read_message(true, 0, 0), "Nothing to read: no .strm files.");
     }
 }

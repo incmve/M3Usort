@@ -42,6 +42,7 @@
   </div>
   <div class="jf-act">
     {% if !i.is_movie %}<button class="btn secondary" data-seasons="{{ i.id }}">Seasons</button>{% endif %}
+    {% if i.source.as_str() != "other" %}<button class="btn secondary" data-read="{{ i.id }}">Read tracks</button>{% endif %}
     {% if i.source.as_str() == "m3usort" %}<button class="btn secondary danger" data-remove="{{ i.id }}" data-name="{{ i.name }}">Remove</button>{% endif %}
   </div>
 </div>
@@ -114,6 +115,19 @@
         sb.textContent = 'Hide seasons';
       } catch (e) { alert('Could not load seasons: ' + e.message); }
       sb.disabled = false;
+      return;
+    }
+    const tb = ev.target.closest('button[data-read]');
+    if (tb) {
+      tb.disabled = true;
+      const body = tb.closest('.jf').querySelector('.jf-body');
+      body.querySelector('.jf-readmsg')?.remove();
+      try {
+        const r = await fetch('/admin/jellyfin/read/' + tb.dataset.read, {method: 'POST'});
+        const j = await r.json();
+        body.insertAdjacentHTML('beforeend', '<div class="msg ' + (j.ok ? 'ok' : 'err') + ' jf-readmsg" style="margin:.5rem 0 0">' + esc(j.message) + '</div>');
+      } catch (e) { alert('Read tracks failed: ' + e.message); }
+      tb.disabled = false;
       return;
     }
     const rb = ev.target.closest('button[data-remove]');

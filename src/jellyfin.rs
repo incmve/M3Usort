@@ -354,7 +354,10 @@ async fn fetch(st: &AppState, c: &Conn) -> Result<Snapshot, String> {
         let id = text(v, "Id");
         let is_movie = text(v, "Type") == "Movie";
         let path = text(v, "Path");
-        let created = text(v, "DateCreated");
+        // Jellyfin sends .NET's "no date" (0001-01-01) for some items.
+        let created = Some(text(v, "DateCreated"))
+            .filter(|d| !d.starts_with("0001-"))
+            .unwrap_or_default();
         let (source, n_eps, watch) = if is_movie {
             let source = if is_strm(&path) {
                 Source::M3usort
