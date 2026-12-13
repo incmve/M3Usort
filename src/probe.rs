@@ -16,11 +16,12 @@
 //!   collected when switched on and once a day (priority 1), 5 a minute. Items
 //!   that fail 3 times stay on the list as unreadable for 30 days.
 //!
-//! Every read briefly uses a provider connection, so a read only starts when a
-//! connection has been free for 10 minutes in a row (switching episodes doesn't
-//! count as free). In use = the higher of what M3Usort sees (Jellyfin sessions
-//! playing + Live TV streams here) and the provider's own fresh count; free =
-//! in use + 1 <= the account's maximum. Then up to 10 a minute, 5 s apart.
+//! A read makes Jellyfin open the stream ~3 times in a row; a provider can count
+//! those as extra connections and drop a stream someone is watching (seen with
+//! 1 of 2 in use). So reads only happen when nothing plays at all, for 10
+//! minutes in a row: no Jellyfin session playing, no Live TV stream here, and
+//! the provider (asked fresh before every read; it also sees streams that don't
+//! go through M3Usort) reports 0 in use. Up to 10 a minute, 5 s apart.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -47,7 +48,7 @@ const PAUSE: Duration = Duration::from_secs(5);
 /// A connection must have been free this long before a read starts.
 const QUIET_SECS: i64 = 600;
 /// Provider count older than this is not trusted.
-const PROVIDER_MAX_AGE: i64 = 120;
+const PROVIDER_MAX_AGE: i64 = 60;
 /// Existing items per tick: 300 an hour, ~5,000 in about 17 hours.
 const EXISTING_PER_TICK: usize = 5;
 /// Existing items are collected again this often.
@@ -254,18 +255,12 @@ async fn ours_in_use(st: &AppState, c: &Conn) -> Option<i64> {
     Some((playing + LIVE_STREAMS.load(SeqCst)) as i64)
 }
 
-/// Allowed connections; unknown counts as 1 (then only when nothing plays).
-async fn max_connections(db: &SqlitePool) -> i64 {
-    crate::account::connections(db)
-        .await
-        .1
-        .filter(|m| *m > 0)
-        .unwrap_or(1)
-}
-
-/// The provider's own count, asked fresh; None when the answer is missing or old.
+/// The provider's own count, asked now; None when it doesn't answer.
 async fn provider_in_use(st: &AppState) -> Option<i64> {
-    crate::account::fresh(st).await;
+    if let Err(e) = crate::account::check(st).await {
+        tracing::debug!("probe: provider count not read: {e:#}");
+        return None;
+    }
     let a = crate::account::load(&st.db).await?;
     if !a.error.is_empty() || now_secs() - a.checked > PROVIDER_MAX_AGE {
         return None;
@@ -276,10 +271,10 @@ async fn provider_in_use(st: &AppState) -> Option<i64> {
 /// When a connection became free (unix), 0 = not free.
 static FREE_SINCE: AtomicI64 = AtomicI64::new(0);
 
-/// Given connections in use, the maximum, when one became free and now:
-/// (may read, new free-since).
-fn quiet_rule(in_use: i64, max: i64, free_since: i64, now: i64) -> (bool, i64) {
-    if in_use + 1 > max {
+/// Given streams playing, when the last one stopped and now:
+/// (may read, new quiet-since).
+fn quiet_rule(in_use: i64, free_since: i64, now: i64) -> (bool, i64) {
+    if in_use > 0 {
         (false, 0)
     } else if free_since == 0 {
         (false, now)
@@ -288,36 +283,34 @@ fn quiet_rule(in_use: i64, max: i64, free_since: i64, now: i64) -> (bool, i64) {
     }
 }
 
-/// A connection has been free for 10 minutes in a row (asks the provider last).
+/// Nothing has played for 10 minutes in a row, and the provider agrees now.
 async fn connection_free(st: &AppState, c: &Conn) -> bool {
     let Some(ours) = ours_in_use(st, c).await else {
         FREE_SINCE.store(0, SeqCst);
         return false;
     };
-    let max = max_connections(&st.db).await;
-    let (ok, since) = quiet_rule(ours, max, FREE_SINCE.load(SeqCst), now_secs());
+    let (ok, since) = quiet_rule(ours, FREE_SINCE.load(SeqCst), now_secs());
     FREE_SINCE.store(since, SeqCst);
-    if !ok {
-        return false;
-    }
-    let theirs = provider_in_use(st).await.unwrap_or(0);
-    if ours.max(theirs) + 1 > max {
-        FREE_SINCE.store(0, SeqCst);
-        return false;
-    }
-    true
+    ok && provider_idle(st).await
 }
 
-/// Between reads of one batch: still a free connection (M3Usort's own count).
-async fn still_free(st: &AppState, c: &Conn) -> bool {
-    let ok = match ours_in_use(st, c).await {
-        Some(n) => n < max_connections(&st.db).await,
-        None => false,
-    };
-    if !ok {
+/// The provider reports nothing in use (unknown counts as busy). A stream it
+/// sees restarts the 10 minutes.
+async fn provider_idle(st: &AppState) -> bool {
+    let idle = provider_in_use(st).await == Some(0);
+    if !idle {
         FREE_SINCE.store(0, SeqCst);
     }
-    ok
+    idle
+}
+
+/// Before each next read of a batch: still nothing playing anywhere.
+async fn still_free(st: &AppState, c: &Conn) -> bool {
+    if ours_in_use(st, c).await != Some(0) {
+        FREE_SINCE.store(0, SeqCst);
+        return false;
+    }
+    provider_idle(st).await
 }
 
 /// Jellyfin's movies and episodes made since `since` (unix), by (folder, file).
@@ -689,7 +682,7 @@ fn read_message(series: bool, queued: usize, known: usize) -> String {
                 (false, _) => "This movie".to_string(),
             };
             let mut m =
-                format!("{what} on the list. Read once a connection has been free for 10 minutes.");
+                format!("{what} on the list. Read once nothing has been playing for 10 minutes.");
             if k > 0 {
                 m.push_str(&format!(" {k} already had their tracks."));
             }
@@ -726,14 +719,12 @@ mod tests {
 
     #[test]
     fn reads_only_after_ten_quiet_minutes() {
-        // 2 of 2 in use: not free, timer reset.
-        assert_eq!(quiet_rule(2, 2, 500, 1000), (false, 0));
-        // 1 of 2: free from now on, but not yet 10 minutes.
-        assert_eq!(quiet_rule(1, 2, 0, 1000), (false, 1000));
-        assert_eq!(quiet_rule(0, 2, 1000, 1599), (false, 1000));
-        assert_eq!(quiet_rule(1, 2, 1000, 1600), (true, 1000));
-        // Unknown maximum counts as 1: only when nothing plays.
-        assert_eq!(quiet_rule(1, 1, 1000, 9999), (false, 0));
+        // Something playing: not now, timer reset.
+        assert_eq!(quiet_rule(1, 500, 1000), (false, 0));
+        // Nothing playing: quiet from now on, but not yet 10 minutes.
+        assert_eq!(quiet_rule(0, 0, 1000), (false, 1000));
+        assert_eq!(quiet_rule(0, 1000, 1599), (false, 1000));
+        assert_eq!(quiet_rule(0, 1000, 1600), (true, 1000));
     }
 
     #[test]
@@ -754,7 +745,7 @@ mod tests {
     fn button_messages() {
         assert_eq!(
             read_message(true, 12, 3),
-            "12 episodes on the list. Read once a connection has been free for 10 minutes. 3 already had their tracks."
+            "12 episodes on the list. Read once nothing has been playing for 10 minutes. 3 already had their tracks."
         );
         assert_eq!(
             read_message(false, 0, 1),

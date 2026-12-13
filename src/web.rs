@@ -1141,7 +1141,7 @@ async fn probe_toggle(State(st): State<AppState>, body: String) -> Response {
     redirect_with_msg(
         "/library",
         if on {
-            "Reading tracks is on: new items once Jellyfin has them, then all existing items (5 a minute), whenever a connection has been free for 10 minutes."
+            "Reading tracks is on: new items once Jellyfin has them, then all existing items (5 a minute), whenever nothing has been playing for 10 minutes."
         } else {
             "Reading tracks is off; the automatic list is cleared (Read tracks presses still go ahead)."
         },

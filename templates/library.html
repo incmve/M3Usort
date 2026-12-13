@@ -84,8 +84,8 @@
     </label>
     <noscript><button class="btn secondary" type="submit">Save</button></noscript>
   </form>
-  <p class="help" style="margin-bottom:.4rem">Waiting: {{ probe_status.new }} new, {{ probe_status.existing }} existing{% if probe_status.existing > 0 %} ({{ probe_status.eta() }} of free connection time){% endif %}, {{ probe_status.manual }} from "Read tracks" · done: {{ probe_status.done }}{% if probe_status.unreadable > 0 %} · {{ probe_status.unreadable }} unreadable (tried 3×, again in 30 days){% endif %}.</p>
-  <p class="help" style="margin:0">Each read briefly uses one provider connection, so it only starts once a connection has been free for 10 minutes (switching episodes doesn't count). New items up to 10 a minute, existing ones 5 a minute. To do one movie or show first: <em>Read tracks</em> on the <a href="/admin/jellyfin">Jellyfin page</a>.</p>
+  <p class="help" style="margin-bottom:.4rem">Waiting: {{ probe_status.new }} new, {{ probe_status.existing }} existing{% if probe_status.existing > 0 %} ({{ probe_status.eta() }} while nothing plays){% endif %}, {{ probe_status.manual }} from "Read tracks" · done: {{ probe_status.done }}{% if probe_status.unreadable > 0 %} · {{ probe_status.unreadable }} unreadable (tried 3×, again in 30 days){% endif %}.</p>
+  <p class="help" style="margin:0">A read opens the stream at your provider a few times, which can make it drop a stream someone is watching. So reads only happen when nothing has been playing for 10 minutes: not in Jellyfin, not on Live TV, and not anywhere else on your provider account (it is asked before every read). New items up to 10 a minute, existing ones 5 a minute. To do one movie or show first: <em>Read tracks</em> on the <a href="/admin/jellyfin">Jellyfin page</a>.</p>
   {% endif %}
 </div>
 

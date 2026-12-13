@@ -3,10 +3,10 @@
 ## 3.4.0
 
 - **Jellyfin: read tracks.** Jellyfin only knows a .strm item's audio and subtitle tracks after the first play, so a Chromecast can start without subtitles. M3Usort can ask Jellyfin to read them beforehand:
-  - automatically for all items (Library page, off by default): new movies and episodes first (up to 10 a minute), then everything already in the library (5 a minute, so ~5,000 items in about 17 hours of free connection time). The status shows what's left. Items that fail 3 times are skipped for 30 days.
+  - automatically for all items (Library page, off by default): new movies and episodes first (up to 10 a minute), then everything already in the library (5 a minute, so ~5,000 items in about 17 hours while nothing plays). The status shows what's left. Items that fail 3 times are skipped for 30 days.
   - for one movie or show first, with the new **Read tracks** button on the Jellyfin page (works even when the automatic part is off).
 
-  Each read briefly uses a provider connection, so it only starts when a connection has been free for 10 minutes in a row (switching episodes doesn't count). Connections in use are the higher of the provider's count and what M3Usort sees (Jellyfin playing, Live TV). Each one shows in the logs as "Probed: …".
+  A read opens the stream at the provider a few times in a row, which can make the provider drop a stream someone is watching. So reads only happen when nothing has been playing for 10 minutes in a row: nothing in Jellyfin, no Live TV, and the provider (asked before every read) reports 0 connections in use. Each one shows in the logs as "Probed: …".
 - Backup settings moved from Admin → Settings to the **Backups** tab ("Edit settings"), next to "Back up now" and the downloads.
 - The "Changelog" link of an update notice opens in a new tab.
 - Jellyfin page: no more "added 0001-01-01" (Jellyfin's placeholder for no date).
