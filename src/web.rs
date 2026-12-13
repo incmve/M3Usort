@@ -2771,7 +2771,12 @@ async fn jellyfin_page(State(st): State<AppState>, Query(q): Query<RefreshQuery>
             if q.refresh.is_some() {
                 return Redirect::to("/admin/jellyfin").into_response();
             }
-            let items = snap.items.clone();
+            // Fresh from the database, not from the cached Jellyfin list.
+            let known = crate::probe::known(&st.db).await;
+            let mut items = snap.items.clone();
+            for i in &mut items {
+                i.unread = i.strm_keys.iter().any(|k| !known.contains(k));
+            }
             render(JellyfinTpl {
                 page,
                 error: String::new(),
