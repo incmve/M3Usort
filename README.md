@@ -7,6 +7,20 @@ IPTV playlist manager and `.strm` builder for Jellyfin, on Rust + SQLite.
 The old Python version is frozen on the
 [`python`](https://github.com/incmve/M3Usort/tree/python) branch.
 
+## What it does
+
+- **Movies and series** from your provider as `.strm` files for Jellyfin: browse,
+  add, and new episodes arrive by themselves. A deleted episode comes back on the
+  next run.
+- **Wanted list**: titles your provider doesn't have yet are added as soon as they
+  show up.
+- **Playlist**: your provider's live channels filtered and sorted into your own
+  M3U; **Live TV** to watch them in the browser.
+- **Jellyfin**: see what's watched by whom and remove items, manage
+  collections, and have Jellyfin read audio and subtitle tracks before the first
+  play (so a Chromecast starts with subtitles).
+- **Notifications** to Telegram or Home Assistant, daily backups, logs.
+
 ## Install
 
 ```bash
@@ -24,7 +38,7 @@ each one); you don't edit `docker-compose.yml`.
    else can claim the admin account. Missed it? Restart the container.
 4. Set the admin password and the provider/proxy. Everything else (folders,
    Jellyfin, TMDB, schedules, backups, Gluetun) is optional: *Skip to finish* and set
-   it later under **Admin → Settings**.
+   it later under **Admin → Settings** (backups: **Admin → Backups**).
 
 ## Who can do what
 
@@ -42,8 +56,9 @@ each one); you don't edit `docker-compose.yml`.
 ## Backups and logs
 
 - Daily backup to `backups/` in the data folder (newest 7 kept), optionally also to an
-  SMB share. Restore under **Admin → Backups**, or on a fresh install from the
-  wizard's first page.
+  SMB share. **Admin → Backups**: back up now, download, restore, and *Edit settings*
+  for the time, how many to keep and the SMB share. On a fresh install you can also
+  restore from the wizard's first page.
 - Logs: **Admin → Logs** (14 days, in `logs/` in the data folder).
 - The key, backups and restoring with another key:
   [docs/KEY-MANAGEMENT.md](docs/KEY-MANAGEMENT.md).
@@ -89,6 +104,9 @@ apikey = "<generate with: docker run --rm qmcgaw/gluetun genkey>"
 - The app checks GitHub for a new release every 12 hours and shows a notice on the
   Dashboard with a link to the changelog. Tap the version at the bottom of a page
   to check right away. It never updates by itself: pull the new image yourself.
+- The `beta` image shows "beta" next to the version and tells you when a newer beta
+  build is ready instead of a new release. Beta is always the same as or newer than
+  `latest`.
 - Turn the check off with `M3USORT_UPDATE_CHECK=false` in `.env`; the app then
   never contacts GitHub.
 - What changed per version: [CHANGELOG.md](CHANGELOG.md).
