@@ -138,6 +138,8 @@ pub struct Episode {
     pub index: Option<i64>,
     pub name: String,
     pub strm: bool,
+    /// .strm whose tracks Jellyfin doesn't know yet (as far as M3Usort knows).
+    pub unread: bool,
     pub watched_by: Vec<String>,
 }
 
@@ -208,6 +210,8 @@ pub struct Item {
     pub path: String,
     pub source: Source,
     pub episodes: usize,
+    /// Movie, or a series with an episode, whose tracks Jellyfin may not know yet.
+    pub unread: bool,
     /// Only users who watched something.
     pub watched: Vec<Watch>,
     /// Watched completely by every user.
@@ -320,6 +324,9 @@ async fn fetch(st: &AppState, c: &Conn) -> Result<Snapshot, String> {
             .collect()
     };
 
+    let known = crate::probe::known(&st.db).await;
+    let unread = |path: &str| crate::probe::key_of(path).is_some_and(|k| !known.contains(&k));
+
     // Episodes per series, grouped into seasons.
     let mut by_series: HashMap<String, Vec<Episode>> = HashMap::new();
     let mut season_names: HashMap<(String, i64), String> = HashMap::new();
@@ -344,6 +351,7 @@ async fn fetch(st: &AppState, c: &Conn) -> Result<Snapshot, String> {
             index: e.get("IndexNumber").and_then(Value::as_i64),
             name: text(e, "Name"),
             strm: is_strm(&text(e, "Path")),
+            unread: unread(&text(e, "Path")),
         });
     }
 
@@ -423,7 +431,15 @@ async fn fetch(st: &AppState, c: &Conn) -> Result<Snapshot, String> {
             && all_users
                 .iter()
                 .all(|u| watch.iter().any(|w: &Watch| &w.user == u && w.full()));
+        let unread_item = if is_movie {
+            unread(&path)
+        } else {
+            seasons_map.get(&id).is_some_and(|ss: &Vec<Season>| {
+                ss.iter().any(|s| s.episodes.iter().any(|e| e.unread))
+            })
+        };
         items.push(Item {
+            unread: unread_item,
             by_none: watch.is_empty(),
             by_all,
             watched: watch,

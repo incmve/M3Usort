@@ -23,7 +23,7 @@
 //! the provider (asked fresh before every read; it also sees streams that don't
 //! go through M3Usort) reports 0 in use. Up to 10 a minute, 5 s apart.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering::SeqCst};
@@ -94,8 +94,34 @@ pub async fn ensure_table(db: &SqlitePool) -> anyhow::Result<()> {
     )
     .execute(db)
     .await?;
+    // .strm files Jellyfin is known to have tracks for (read by us, or by a play):
+    // the Jellyfin page hides "Read tracks" for these.
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS probe_done (
+            folder TEXT NOT NULL, file TEXT NOT NULL, PRIMARY KEY (folder, file))",
+    )
+    .execute(db)
+    .await?;
     let _ = DB.set(db.clone());
     Ok(())
+}
+
+async fn mark_done(db: &SqlitePool, folder: &str, file: &str) {
+    let _ = sqlx::query("INSERT OR IGNORE INTO probe_done (folder, file) VALUES (?, ?)")
+        .bind(folder)
+        .bind(file)
+        .execute(db)
+        .await;
+}
+
+/// (folder, file) of every .strm known to have tracks.
+pub async fn known(db: &SqlitePool) -> HashSet<(String, String)> {
+    sqlx::query_as("SELECT folder, file FROM probe_done")
+        .fetch_all(db)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .collect()
 }
 
 pub async fn enabled(db: &SqlitePool) -> bool {
@@ -103,11 +129,17 @@ pub async fn enabled(db: &SqlitePool) -> bool {
 }
 
 /// A .strm M3Usort just wrote ("Added" / "Put back"): probe it once Jellyfin
-/// has it. Fire and forget; does nothing when probing is off.
+/// has it. Fire and forget; only queued when probing is on.
 pub fn enqueue_new(folder: &str, file: &str) {
     let Some(db) = DB.get().cloned() else { return };
     let (folder, file) = (folder.to_string(), file.to_string());
     tokio::spawn(async move {
+        // A new file: whatever Jellyfin knew is gone with the old item.
+        let _ = sqlx::query("DELETE FROM probe_done WHERE folder = ? AND file = ?")
+            .bind(&folder)
+            .bind(&file)
+            .execute(&db)
+            .await;
         if !enabled(&db).await {
             return;
         }
@@ -187,7 +219,7 @@ fn text(v: &Value, k: &str) -> String {
 }
 
 /// (folder, file) of a Jellyfin path: ".../Omerta/Omerta S01E01.strm".
-fn key_of(path: &str) -> Option<(String, String)> {
+pub(crate) fn key_of(path: &str) -> Option<(String, String)> {
     let p = path.replace('\\', "/");
     let p = Path::new(&p);
     let file = p.file_name()?.to_string_lossy().to_string();
@@ -439,6 +471,7 @@ async fn read(st: &AppState, c: &Conn, user: &str, r: &Row, id: &str) {
         Ok(after) => {
             tracing::info!("Probed: {}/{} ({})", r.0, r.1, tracks_text(&after));
             drop_row(&st.db, &r.0, &r.1).await;
+            mark_done(&st.db, &r.0, &r.1).await;
             count_done(&st.db).await;
         }
         Err(e) => failed(&st.db, r, &e).await,
@@ -451,9 +484,7 @@ pub async fn tick(st: &AppState) {
     let Ok(_one) = BUSY.try_lock() else { return };
     let auto_on = enabled(&st.db).await;
     let now = now_secs();
-    if auto_on {
-        fill_existing_daily(st).await;
-    }
+    fill_existing_daily(st, auto_on).await;
     // "Read tracks" items first, then new, then existing (those two only while on).
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT folder, file, priority, jf_id, added_at, tries FROM probe_queue
@@ -509,9 +540,13 @@ pub async fn tick(st: &AppState) {
             };
             match item(st, &c, &user, &id).await {
                 Some(it) if !has_tracks(&it) => id,
-                // gone from Jellyfin, or it knows the tracks already
-                _ => {
-                    drop_row(&st.db, &r.0, &r.1).await;
+                Some(_) => {
+                    drop_row(&st.db, &r.0, &r.1).await; // it knows the tracks already
+                    mark_done(&st.db, &r.0, &r.1).await;
+                    continue;
+                }
+                None => {
+                    drop_row(&st.db, &r.0, &r.1).await; // gone from Jellyfin
                     continue;
                 }
             }
@@ -529,6 +564,7 @@ pub async fn tick(st: &AppState) {
             };
             if has_tracks(it) {
                 drop_row(&st.db, &r.0, &r.1).await; // Jellyfin already knows them
+                mark_done(&st.db, &r.0, &r.1).await;
                 continue;
             }
             text(it, "Id")
@@ -545,24 +581,31 @@ pub async fn tick(st: &AppState) {
 }
 
 /// Collect existing items when switched on (first tick) and once a day after.
-async fn fill_existing_daily(st: &AppState) {
+/// Also when off: then it only records which items already have tracks.
+async fn fill_existing_daily(st: &AppState, queue: bool) {
     static LAST_FILL: AtomicI64 = AtomicI64::new(0);
     let now = now_secs();
     if now - LAST_FILL.load(SeqCst) < FILL_EVERY_SECS {
         return;
     }
+    if conn(st).await.is_none() {
+        return; // try again once Jellyfin is set up
+    }
     LAST_FILL.store(now, SeqCst);
-    match fill_existing(st).await {
+    match fill_existing(st, queue).await {
         Ok(0) => {}
         Ok(n) => tracing::info!("Read tracks: {n} existing item(s) added to the list"),
         Err(e) => tracing::warn!("Read tracks: existing items not collected: {e}"),
     }
 }
 
-/// Every .strm movie/episode in Jellyfin from M3Usort's library without tracks
-/// goes on the list (behind new items). Returns how many were added.
-async fn fill_existing(st: &AppState) -> Result<usize, String> {
-    let c = conn(st).await.ok_or("Jellyfin is not set up")?;
+/// Every .strm movie/episode in Jellyfin from M3Usort's library: with tracks it
+/// is recorded as known, without (and `queue`) it goes on the list behind new
+/// items. Returns how many were added to the list.
+async fn fill_existing(st: &AppState, queue: bool) -> Result<usize, String> {
+    let Some(c) = conn(st).await else {
+        return Ok(0); // Jellyfin not set up
+    };
     let user = admin_user(st, &c).await.ok_or("Jellyfin has no users")?;
     let items = c
         .items(
@@ -589,7 +632,14 @@ async fn fill_existing(st: &AppState) -> Result<usize, String> {
         let Some((folder, file)) = key_of(&text(&it, "Path")) else {
             continue;
         };
-        if !ours.contains(&folder) || has_tracks(&it) {
+        if !ours.contains(&folder) {
+            continue;
+        }
+        if has_tracks(&it) {
+            mark_done(&st.db, &folder, &file).await;
+            continue;
+        }
+        if !queue {
             continue;
         }
         let r = sqlx::query(
@@ -611,7 +661,7 @@ async fn fill_existing(st: &AppState) -> Result<usize, String> {
 pub fn start_fill(st: &AppState) {
     let st = st.clone();
     tokio::spawn(async move {
-        match fill_existing(&st).await {
+        match fill_existing(&st, true).await {
             Ok(n) => tracing::info!("Read tracks: {n} existing item(s) added to the list"),
             Err(e) => tracing::warn!("Read tracks: existing items not collected: {e}"),
         }
@@ -651,6 +701,7 @@ pub async fn add_item(st: &AppState, id: &str) -> Result<String, String> {
             continue; // not a .strm
         };
         if has_tracks(i) {
+            mark_done(&st.db, &folder, &file).await;
             known += 1;
             continue;
         }
