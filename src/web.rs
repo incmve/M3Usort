@@ -2230,6 +2230,7 @@ async fn notify_rows(st: &AppState) -> Vec<(String, String)> {
                     (c.sum_series, "series"),
                     (c.sum_episodes, "episodes"),
                     (c.sum_wanted, "wanted found"),
+                    (c.sum_provider, "new at provider"),
                 ]
                 .into_iter()
                 .filter_map(|(on, p)| on.then_some(p))
@@ -2283,6 +2284,7 @@ struct NotifyTpl {
     sum_series: bool,
     sum_episodes: bool,
     sum_wanted: bool,
+    sum_provider: bool,
     summary_time: String,
     ev_update: bool,
     ev_expiry: bool,
@@ -2312,6 +2314,7 @@ async fn notify_page(State(st): State<AppState>, Query(q): Query<NotifyQuery>) -
         sum_series: c.sum_series,
         sum_episodes: c.sum_episodes,
         sum_wanted: c.sum_wanted,
+        sum_provider: c.sum_provider,
         summary_time: c.summary_time,
         ev_update: c.ev_update,
         ev_expiry: c.ev_expiry,
@@ -2384,6 +2387,7 @@ async fn notify_save(State(st): State<AppState>, body: String) -> Response {
         (n::SUM_SERIES, flag("sum_series")),
         (n::SUM_EPISODES, flag("sum_episodes")),
         (n::SUM_WANTED, flag("sum_wanted")),
+        (n::SUM_PROVIDER, flag("sum_provider")),
         (n::SUMMARY_TIME, time.as_str()),
         (n::EV_UPDATE, flag("ev_update")),
         (n::EV_EXPIRY, flag("ev_expiry")),

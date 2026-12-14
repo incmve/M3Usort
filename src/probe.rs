@@ -202,9 +202,11 @@ pub async fn status(db: &SqlitePool) -> Status {
     }
 }
 
-/// Automatic part switched off: forget the new and existing items still waiting.
+/// Automatic part switched off: forget the new and existing items still waiting,
+/// but keep the unreadable ones, so switching on again doesn't retry them.
 pub async fn clear_auto(db: &SqlitePool) {
-    let _ = sqlx::query("DELETE FROM probe_queue WHERE priority IN (0, 1)")
+    let _ = sqlx::query("DELETE FROM probe_queue WHERE priority IN (0, 1) AND tries < ?")
+        .bind(MAX_TRIES)
         .execute(db)
         .await;
 }

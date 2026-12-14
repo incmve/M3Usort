@@ -7,6 +7,8 @@
   - for one movie or show first, with the new **Read tracks** button on the Jellyfin page (works even when the automatic part is off). The button only shows when Jellyfin doesn't have the tracks yet (M3Usort keeps track of that: after every read, and once a day it asks Jellyfin).
 
   A read opens the stream at the provider a few times in a row, which can make the provider drop a stream someone is watching. So reads only happen when nothing has been playing for 10 minutes in a row: nothing in Jellyfin, no Live TV, and the provider (asked before every read) reports 0 connections in use. Each one shows in the logs as "Probed: …".
+- Daily summary: new part **New at your provider** (on by default), the movies and series the provider added in the last 24 hours, as on the New page. The library parts now say "Movies added", "Series added" and "New episodes". The log always says whether the summary was sent or there was nothing new.
+- Read tracks: switching it off and on again no longer retries items that already failed 3 times.
 - Backup settings moved from Admin → Settings to the **Backups** tab ("Edit settings"), next to "Back up now" and the downloads.
 - The "Changelog" link of an update notice opens in a new tab.
 - Jellyfin page: no more "added 0001-01-01" (Jellyfin's placeholder for no date).

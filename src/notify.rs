@@ -31,6 +31,8 @@ pub const SUM_MOVIES: &str = "notify_sum_movies";
 pub const SUM_SERIES: &str = "notify_sum_series";
 pub const SUM_EPISODES: &str = "notify_sum_episodes";
 pub const SUM_WANTED: &str = "notify_sum_wanted";
+/// What the provider added (as on the New page); on by default.
+pub const SUM_PROVIDER: &str = "notify_sum_provider";
 pub const SUMMARY_TIME: &str = "notify_summary_time";
 pub const EV_UPDATE: &str = "notify_ev_update";
 pub const EV_EXPIRY: &str = "notify_ev_expiry";
@@ -101,6 +103,7 @@ pub struct Config {
     pub sum_series: bool,
     pub sum_episodes: bool,
     pub sum_wanted: bool,
+    pub sum_provider: bool,
     pub summary_time: String,
     pub ev_update: bool,
     pub ev_expiry: bool,
@@ -136,6 +139,7 @@ pub async fn config(st: &AppState) -> Config {
         sum_series: on(get(SUM_SERIES).await),
         sum_episodes: on(get(SUM_EPISODES).await),
         sum_wanted: get(SUM_WANTED).await.as_deref() == Some("1"),
+        sum_provider: on(get(SUM_PROVIDER).await),
         summary_time: get(SUMMARY_TIME)
             .await
             .filter(|t| t.len() == 5)
@@ -475,9 +479,36 @@ async fn maybe_summary(st: &AppState, cfg: &Config) -> anyhow::Result<()> {
         .flat_map(|n| n.split(" | ").map(str::to_string).collect::<Vec<_>>())
         .collect()
     };
-    let Some((html, plain)) = summary_text(&movies, &series, &eps, &wanted) else {
-        return Ok(()); // nothing new: no message
+    // New at the provider: the same as the New page (adult categories hidden).
+    let provider = |sql: &'static str| async move {
+        if !cfg.sum_provider {
+            return Ok::<Vec<String>, sqlx::Error>(Vec::new());
+        }
+        sqlx::query_scalar(sql).bind(since).fetch_all(&st.db).await
     };
+    let prov_movies = provider(
+        "SELECT t.name FROM movies t LEFT JOIN categories c ON c.kind = 'movie' AND c.id = t.category_id
+         WHERE t.added >= ? AND (c.adult IS NULL OR c.adult = 0) ORDER BY t.added DESC",
+    )
+    .await?;
+    let prov_series = provider(
+        "SELECT t.name FROM series t LEFT JOIN categories c ON c.kind = 'series' AND c.id = t.category_id
+         WHERE t.added >= ? AND (c.adult IS NULL OR c.adult = 0) ORDER BY t.added DESC",
+    )
+    .await?;
+    let parts = Parts {
+        movies,
+        series,
+        eps,
+        wanted,
+        prov_movies,
+        prov_series,
+    };
+    let Some((html, plain)) = summary_text(&parts) else {
+        tracing::info!("Daily summary: nothing new in the last 24 hours, not sent");
+        return Ok(());
+    };
+    tracing::info!("Daily summary sent: {}", parts.counts());
     let n = Note {
         event: "daily_summary",
         title: "New in the last 24 hours".into(),
@@ -531,30 +562,79 @@ fn episode_groups(eps: &[(String, String)]) -> Vec<String> {
         .collect()
 }
 
-fn summary_text(
-    movies: &[String],
-    series: &[String],
-    eps: &[(String, String)],
-    wanted: &[String],
-) -> Option<(String, String)> {
-    if movies.is_empty() && series.is_empty() && eps.is_empty() && wanted.is_empty() {
+/// What goes into one daily summary.
+#[derive(Default)]
+struct Parts {
+    movies: Vec<String>,
+    series: Vec<String>,
+    eps: Vec<(String, String)>,
+    wanted: Vec<String>,
+    prov_movies: Vec<String>,
+    prov_series: Vec<String>,
+}
+
+impl Parts {
+    fn is_empty(&self) -> bool {
+        self.movies.is_empty()
+            && self.series.is_empty()
+            && self.eps.is_empty()
+            && self.wanted.is_empty()
+            && self.prov_movies.is_empty()
+            && self.prov_series.is_empty()
+    }
+
+    /// "2 movies, 5 episodes, 7 new at provider" for the log.
+    fn counts(&self) -> String {
+        [
+            (self.movies.len(), "movie(s) added"),
+            (self.series.len(), "series added"),
+            (self.eps.len(), "episode(s)"),
+            (self.wanted.len(), "wanted found"),
+            (
+                self.prov_movies.len() + self.prov_series.len(),
+                "new at provider",
+            ),
+        ]
+        .iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, w)| format!("{n} {w}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+    }
+}
+
+fn summary_text(p: &Parts) -> Option<(String, String)> {
+    if p.is_empty() {
         return None;
     }
+    let (movies, series, eps, wanted) = (&p.movies, &p.series, &p.eps, &p.wanted);
     let mut lines: Vec<(String, String)> = Vec::new();
     if !movies.is_empty() {
-        lines.push((format!("Movies ({})", movies.len()), list(movies)));
+        lines.push((format!("Movies added ({})", movies.len()), list(movies)));
     }
     if !series.is_empty() {
-        lines.push((format!("Series ({})", series.len()), list(series)));
+        lines.push((format!("Series added ({})", series.len()), list(series)));
     }
     if !eps.is_empty() {
         lines.push((
-            format!("Episodes ({})", eps.len()),
+            format!("New episodes ({})", eps.len()),
             list(&episode_groups(eps)),
         ));
     }
     if !wanted.is_empty() {
         lines.push(("Wanted found".into(), list(wanted)));
+    }
+    if !p.prov_movies.is_empty() {
+        lines.push((
+            format!("New at provider: movies ({})", p.prov_movies.len()),
+            list(&p.prov_movies),
+        ));
+    }
+    if !p.prov_series.is_empty() {
+        lines.push((
+            format!("New at provider: series ({})", p.prov_series.len()),
+            list(&p.prov_series),
+        ));
     }
     // An empty line between the parts (movies, series, episodes, wanted).
     let html = std::iter::once("📺 <b>New in the last 24 hours</b>".to_string())
@@ -674,16 +754,33 @@ mod tests {
 
     #[test]
     fn summary_only_when_something_new() {
-        assert!(summary_text(&[], &[], &[], &[]).is_none());
+        assert!(summary_text(&Parts::default()).is_none());
         let eps: Vec<(String, String)> = ["S03E04", "S03E05", "S03E06", "S03E07"]
             .iter()
             .map(|c| ("Bitterzoet".to_string(), c.to_string()))
             .chain([("Flikken".to_string(), "S19E01".to_string())])
             .collect();
-        let (html, plain) = summary_text(&["Dune (2021)".into()], &[], &eps, &[]).unwrap();
-        assert!(plain.contains("Movies (1): Dune (2021)"));
-        assert!(plain.contains("Episodes (5): Bitterzoet S03E04–S03E07 (4), Flikken S19E01"));
-        assert!(html.starts_with("📺 <b>New in the last 24 hours</b>\n\n<b>Movies"));
+        let p = Parts {
+            movies: vec!["Dune (2021)".into()],
+            eps,
+            prov_movies: vec!["Paradijs (2026)".into(), "DreamQuil (2026)".into()],
+            ..Parts::default()
+        };
+        let (html, plain) = summary_text(&p).unwrap();
+        assert!(plain.contains("Movies added (1): Dune (2021)"));
+        assert!(plain.contains("New episodes (5): Bitterzoet S03E04–S03E07 (4), Flikken S19E01"));
+        assert!(plain.contains("New at provider: movies (2): Paradijs (2026), DreamQuil (2026)"));
+        assert!(html.starts_with("📺 <b>New in the last 24 hours</b>\n\n<b>Movies added"));
+        assert_eq!(
+            p.counts(),
+            "1 movie(s) added, 5 episode(s), 2 new at provider"
+        );
+        // Only the provider part: still a message.
+        let only = Parts {
+            prov_series: vec!["Bitterzoet".into()],
+            ..Parts::default()
+        };
+        assert!(summary_text(&only).is_some());
     }
 
     #[test]
