@@ -499,6 +499,55 @@ pub async fn ensure_details(st: &AppState, kind: Kind, id: i64) {
     }
 }
 
+/// New on the provider (as on the New page) without any image: fetch what
+/// opening the title would fetch, so the poster is there within the hour
+/// instead of after the nightly jobs. Runs after each catalog refresh.
+pub async fn enrich_new_without_image(st: &AppState) {
+    const PER_RUN: i64 = 40;
+    let since = now_secs() - catalog::NEW_DAYS * 86_400;
+    let has_key = tmdb_key(st).await.is_some();
+    let search_on = has_key && tmdbmatch::mode(&st.db).await != tmdbmatch::MODE_OFF;
+    let mut done = 0;
+    for kind in [Kind::Movie, Kind::Series] {
+        let (table, id_col, _, _) = kind_parts(kind);
+        let img = kind.image_col();
+        // Something left to try: provider info, TMDB details, or (series) the
+        // one TMDB title search. Otherwise it stays without an image.
+        let tmdb_details = if has_key {
+            "OR (t.tmdb_checked IS NULL AND COALESCE(t.tmdb_id, '') <> '')"
+        } else {
+            ""
+        };
+        let series_search = if kind == Kind::Series && search_on {
+            "OR (COALESCE(t.tmdb_id, '') = '' AND NOT EXISTS (SELECT 1 FROM tmdb_search_checked x
+                 WHERE x.kind = 'series' AND x.item_id = t.series_id))"
+        } else {
+            ""
+        };
+        let ids: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT t.{id_col} FROM {table} t
+             LEFT JOIN categories c ON c.kind = ? AND c.id = t.category_id
+             WHERE t.added >= ? AND (c.adult IS NULL OR c.adult = 0)
+               AND COALESCE(t.{img}, '') = '' AND COALESCE(t.poster, '') = ''
+               AND (t.provider_checked IS NULL {tmdb_details} {series_search})
+             ORDER BY t.added DESC LIMIT ?"
+        )))
+        .bind(kind.as_str())
+        .bind(since)
+        .bind(PER_RUN)
+        .fetch_all(&st.db)
+        .await
+        .unwrap_or_default();
+        for id in ids {
+            ensure_details(st, kind, id).await;
+            done += 1;
+        }
+    }
+    if done > 0 {
+        tracing::info!("new titles without an image: details fetched for {done}");
+    }
+}
+
 /// Opening a series without a TMDB id: search it once now (same rules as the job).
 async fn search_series_now(st: &AppState, key: &str, id: i64) {
     let mode = tmdbmatch::mode(&st.db).await;
