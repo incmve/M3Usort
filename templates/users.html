@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Admin</h1>
+{% include "_adminnav.html" %}
+{% if !message.is_empty() %}<div class="msg ok">{{ message }}</div>{% endif %}
+{% if !error.is_empty() %}<div class="msg err">{{ error }}</div>{% endif %}
+{% if let Some((n, pw)) = shown %}
+<div class="msg ok">Temporary password for <b>{{ n }}</b>: <code id="tmp">{{ pw }}</code> <button class="btn secondary" type="button" id="copy" style="padding:.2rem .6rem">Copy</button><br><span class="help">Shown once. It works for 7 days; at the first login from outside {{ n }} chooses their own password and sets up the code.</span></div>
+{% endif %}
+{% if proxy_warning %}
+<div class="msg err">Requests come in through a proxy (X-Forwarded-For) but no proxy is trusted. Set <code>M3USORT_TRUSTED_PROXIES</code> to the proxy's IP (e.g. zoraxy). Until then everyone through the proxy has to log in, and M3Usort only sees the proxy's address (one wrong-password lock then locks everyone out for 30 minutes).</div>
+{% endif %}
+<style>.ul{display:flex;flex-direction:column}.ul .u{border-top:1px solid var(--line);padding:.7rem 0}.ul .u:first-child{border-top:0}
+.ul .top{display:flex;gap:.8rem;align-items:center;flex-wrap:wrap}.ul .when{margin-left:auto}
+.ul .acts{display:flex;flex-wrap:wrap;gap:.35rem;margin-top:.5rem}.ul .acts form{margin:0}.ul .btn{padding:.35rem .75rem}
+.badge.on{background:#1f3a2a;color:#8fd19e}.badge.wait{background:#3a321f;color:#e0c070}.badge.off{background:#3a1f1f;color:#ff9a9a}</style>
+<div class="card">
+  <h2 style="margin-top:0">Users</h2>
+  <p class="help">From outside, everyone logs in with a password and a code from an app. On your home network nobody needs to log in, except the admin for admin pages (password only).</p>
+  <div class="ul">
+    <div class="u">
+      <div class="top"><b>admin</b>
+        {% if admin_code %}<span class="badge on">Code on</span>{% else %}<span class="badge wait">Code not set up</span>{% endif %}
+        <span class="help when">{% if admin_last.is_empty() %}never logged in from outside{% else %}last from outside: {{ admin_last }}{% endif %}</span></div>
+      <div class="acts">
+        {% if !admin_code && !outside %}<a class="btn" href="/admin/users/admin-code">Set up code</a>{% endif %}
+        <a class="btn secondary" href="/admin#adminpw">Change password</a>
+      </div>
+    </div>
+    {% for u in users %}
+    <div class="u">
+      <div class="top"><b>{{ u.name }}</b>
+        {% if u.blocked %}<span class="badge off">Blocked</span>{% else if u.code %}<span class="badge on">Code on</span>{% else %}<span class="badge wait">Not set up yet</span>{% endif %}
+        <span class="help when">{% if u.last_login.is_empty() %}never logged in{% else %}last login: {{ u.last_login }}{% endif %}</span></div>
+      <div class="acts">
+        {% if u.code %}<form method="post" action="/admin/users/{{ u.id }}/reset-code" onsubmit="return confirm('Reset the code of {{ u.name }}? They set it up again at the next login from outside.')"><button class="btn secondary" type="submit">Reset code</button></form>{% endif %}
+        <form method="post" action="/admin/users/{{ u.id }}/password" onsubmit="return confirm('New temporary password for {{ u.name }}? Their current password stops working.')"><button class="btn secondary" type="submit">New password</button></form>
+        {% if u.blocked %}<form method="post" action="/admin/users/{{ u.id }}/unblock"><button class="btn secondary" type="submit">Unblock</button></form>{% else %}<form method="post" action="/admin/users/{{ u.id }}/block"><button class="btn secondary" type="submit">Block</button></form>{% endif %}
+        <form method="post" action="/admin/users/{{ u.id }}/delete" onsubmit="return confirm('Delete {{ u.name }}?')"><button class="btn secondary danger" type="submit">Delete</button></form>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% if !admin_code %}<p class="help" style="margin-bottom:0">The admin can only log in from outside once the admin code is set up here, on your home network. Lost phone and recovery codes? Run <code>m3usort reset-mfa admin</code> in the container.</p>{% endif %}
+</div>
+<form method="post" action="/admin/users/new" class="card" autocomplete="off">
+  <h2 style="margin-top:0">New user</h2>
+  <div style="display:flex;gap:1rem;flex-wrap:wrap;align-items:flex-end">
+    <div style="flex:1;min-width:10rem"><label for="nu_name">Name</label><input type="text" id="nu_name" name="name" placeholder="e.g. naomi" autocapitalize="none" spellcheck="false"></div>
+    <div style="flex:1;min-width:10rem"><label for="nu_pw">Temporary password</label><div style="display:flex;gap:.4rem"><input type="text" id="nu_pw" name="password" value="{{ suggestion }}" spellcheck="false"><a class="btn secondary" href="/admin/users#nu_name" title="New suggestion">↻</a></div></div>
+    <button class="btn" type="submit">Add</button>
+  </div>
+  <p class="help" style="margin-bottom:0">Pass the temporary password on yourself; it works for 7 days. At their first login from outside they choose their own password and set up their code.</p>
+</form>
+<script>
+const cb = document.getElementById('copy');
+if (cb) cb.addEventListener('click', () => { navigator.clipboard?.writeText(document.getElementById('tmp').textContent).then(() => cb.textContent = 'Copied'); });
+</script>
+{% endblock %}

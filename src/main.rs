@@ -24,6 +24,7 @@ mod settings;
 mod setup;
 mod tmdb;
 mod tmdbmatch;
+mod users;
 mod version;
 mod web;
 
@@ -44,6 +45,7 @@ Commands:
   rotate-key    Re-encrypt all stored credentials with a new key (stop the app first)
   reset-admin   Set a new random admin password and log out all admin sessions
   reset-ip IP   Clear the login lockout for one IP (or --all for every IP)
+  reset-mfa NAME  Remove the login code of a user, or of admin (logs out the admin)
   restore FILE  Check a backup (.db.gz) against M3USORT_KEY and put it in place at the next start
                 (add --without-credentials for a backup made with another key)
   locked-ips    List IPs that are locked out right now
@@ -92,6 +94,7 @@ async fn main() {
         "rotate-key" => rotate_key().await,
         "reset-admin" => reset_admin().await,
         "reset-ip" => reset_ip(std::env::args().nth(2)).await,
+        "reset-mfa" => reset_mfa(std::env::args().nth(2)).await,
         "restore" => {
             restore(
                 std::env::args().nth(2),
@@ -227,6 +230,7 @@ async fn start_app(
     notify::ensure_tables(&pool).await?;
     jfcollections::ensure_tables(&pool).await?;
     probe::ensure_table(&pool).await?;
+    users::ensure_table(&pool).await?;
     let state = web::AppState::new(pool, key, update).await?;
     catalog::spawn_scheduler(state.clone());
     Ok(web::app_router(state))
@@ -314,6 +318,15 @@ async fn reset_admin() -> anyhow::Result<()> {
     pool.close().await;
     println!("New admin password: {password}");
     println!("All admin sessions are logged out. Change it under Admin after logging in.");
+    Ok(())
+}
+
+async fn reset_mfa(name: Option<String>) -> anyhow::Result<()> {
+    let name = name.context("usage: m3usort reset-mfa <name>   (\"admin\" for the admin)")?;
+    let pool = open_existing_db().await?;
+    let msg = users::reset_code_cli(&pool, &name).await?;
+    pool.close().await;
+    println!("{msg}");
     Ok(())
 }
 

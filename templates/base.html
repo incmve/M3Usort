@@ -97,6 +97,9 @@ nav.tabs a{margin-right:1rem}
 {% if page.show_nav %}
 <header>
   <a class="brand" href="/"><img src="/favicon.png" alt="" width="22" height="22" style="vertical-align:-5px;margin-right:.4rem">M3Usort</a>
+  {% if page.minimal_nav %}
+  <a href="/login">Log in</a>
+  {% else %}
   <a href="/movies">Movies</a>
   <a href="/series">Series</a>
   <a href="/new">New</a>
@@ -108,8 +111,11 @@ nav.tabs a{margin-right:1rem}
     <a href="/admin/jellyfin">Jellyfin</a>
     <a href="/admin">Admin</a>
     <form method="post" action="/admin/logout" style="margin:0"><button type="submit">Log out</button></form>
+  {% else if !page.user.is_empty() %}
+    <form method="post" action="/logout" style="margin:0"><button type="submit">Log out ({{ page.user }})</button></form>
   {% else %}
     <a href="/login">Admin login</a>
+  {% endif %}
   {% endif %}
 </header>
 {% endif %}
@@ -154,10 +160,10 @@ document.addEventListener('submit', async (ev) => {
     out.innerHTML = ' · checking…';
     try {
       const j = await (await fetch('/api/version/check', {method: 'POST'})).json();
-      if (j.state === 'new' && j.beta) out.innerHTML = ' · <span class="v-new">new beta build ' + esc(j.latest) + '</span> · <a href="' + esc(j.url) + '" target="_blank" rel="noopener">Changelog</a>';
+      if (j.state === 'new' && j.beta) out.innerHTML = ' · <span class="v-new">new ' + esc(j.channel) + ' build ' + esc(j.latest) + '</span> · <a href="' + esc(j.url) + '" target="_blank" rel="noopener">Changelog</a>';
       else if (j.state === 'new') out.innerHTML = ' · <span class="v-new">' + esc(j.latest) + ' available</span> · <a href="' + esc(j.url) + '" target="_blank" rel="noopener">Changelog</a>';
       else if (j.state === 'ok') out.innerHTML = ' · <span class="v-ok">up to date</span>';
-      else if (j.state === 'none') out.innerHTML = j.beta ? ' · no beta build found' : ' · no releases yet';
+      else if (j.state === 'none') out.innerHTML = j.beta ? ' · no ' + esc(j.channel) + ' build found' : ' · no releases yet';
       else if (j.state === 'off') out.innerHTML = ' · update check is off (M3USORT_UPDATE_CHECK)';
       else out.innerHTML = ' · <span class="v-bad" title="' + esc(j.error || '') + '">check failed</span>';
     } catch (e) { out.innerHTML = ' · <span class="v-bad" title="' + esc(e) + '">check failed</span>'; }

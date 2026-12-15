@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Log in</h1>
+<p class="help">Logged in as <b>{{ name }}</b>, step 2 of 2.</p>
+{% if !error.is_empty() %}<div class="msg err">{{ error }}</div>{% endif %}
+<form method="post" action="/login/code" class="card" style="max-width:26rem" autocomplete="off">
+  {% if recovery %}
+  <label for="recovery">Recovery code</label>
+  <input type="text" id="recovery" name="recovery" placeholder="7KQ2-M9XD" autocapitalize="characters" spellcheck="false" data-autofocus style="font-size:1.3rem;letter-spacing:.15em;text-align:center">
+  <div class="actions"><a href="/login/code" class="help">Use the app instead</a><button class="btn" type="submit">Log in</button></div>
+  {% else %}
+  <label for="code">6-digit code from your authenticator app</label>
+  <input type="text" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="7" data-autofocus style="font-size:1.6rem;letter-spacing:.3em;text-align:center">
+  <div class="actions"><a href="/login/code?recovery=1" class="help">Use a recovery code instead</a><button class="btn" type="submit">Log in</button></div>
+  {% endif %}
+</form>
+{% endblock %}

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Your recovery codes</h1>
+<div class="msg ok">The code is on. Keep these {{ codes.len() }} recovery codes somewhere safe: each one works once, if you lose your phone.</div>
+<div class="card" style="max-width:40rem">
+  <div id="codes" style="columns:2;font-size:1.1rem">{% for c in codes %}<code style="display:inline-block;width:8.5rem;margin:.2rem 0">{{ c }}</code> {% endfor %}</div>
+  <div class="actions" style="margin-top:1rem"><button class="btn secondary" type="button" id="dl">Download as text</button><a class="btn" href="{{ next }}">I've saved them</a></div>
+  <p class="help" style="margin-bottom:0">You won't see them again. Lost them? The admin can reset your code.</p>
+</div>
+<script>
+document.getElementById('dl').addEventListener('click', () => {
+  const text = 'M3Usort recovery codes (each works once)\n\n' + [...document.querySelectorAll('#codes code')].map(c => c.textContent).join('\n') + '\n';
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], {type: 'text/plain'}));
+  a.download = 'm3usort-recovery-codes.txt';
+  a.click();
+});
+</script>
+{% endblock %}

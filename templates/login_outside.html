@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Log in</h1>
+<p class="help">You're outside your home network. Log in with your M3Usort account.</p>
+{% if !error.is_empty() %}<div class="msg err">{{ error }}</div>{% endif %}
+<form method="post" action="/login" class="card" style="max-width:26rem">
+  <label for="name">Name</label>
+  <input type="text" id="name" name="name" value="{{ name }}" autocomplete="username" autocapitalize="none" spellcheck="false" {% if name.is_empty() %}data-autofocus{% endif %}>
+  <label for="password" style="margin-top:.8rem;display:block">Password</label>
+  <input type="password" id="password" name="password" autocomplete="current-password" {% if !name.is_empty() %}data-autofocus{% endif %}>
+  <div class="actions"><span></span><button class="btn" type="submit">Next</button></div>
+</form>
+{% endblock %}

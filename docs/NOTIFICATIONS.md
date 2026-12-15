@@ -13,7 +13,7 @@ Each can be switched off under *What to send*:
 | Daily summary | Once a day at the time you pick: what was new in the last 24 hours. Tick the parts you want: movies and series added to your library, new episodes of your shows, wanted found (off by default: each find already gets its own message), and new at your provider (what the New page shows, adult categories hidden). Nothing new in those parts: no message, and the log says "Daily summary: nothing new in the last 24 hours, not sent" |
 | Update available | A new release (or, on the `:beta` image, a new beta build), once per version |
 | Subscription expires soon | 7 days before your IPTV subscription ends, once per expiry date |
-| Something failed | Catalog refresh, playlist download, library run, backup or provider check failed. The same problem at most once a day; logins are removed from the text |
+| Something failed | Catalog refresh, playlist download, library run, backup or provider check failed, or logins from outside were locked after 5 wrong attempts. The same problem at most once a day; logins are removed from the text |
 
 If you turn the daily summary on after its time, today's summary is sent within
 a minute (when something is new).

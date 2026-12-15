@@ -94,38 +94,75 @@ impl SessionSigner {
         m
     }
 
-    pub fn issue(&self, generation: i64) -> String {
-        let exp = now_secs() + SESSION_TTL.as_secs();
-        let nonce = B64.encode(crypto::random_bytes::<16>());
-        let payload = format!("{exp}.{generation}.{nonce}");
-        let tag = B64.encode(self.mac(&payload).finalize().into_bytes());
+    fn sign(&self, payload: &str) -> String {
+        let tag = B64.encode(self.mac(payload).finalize().into_bytes());
         format!("{payload}.{tag}")
     }
 
-    pub fn verify(&self, cookie: &str, generation: i64) -> bool {
-        let Some((payload, tag)) = cookie.rsplit_once('.') else {
-            return false;
-        };
-        let Ok(tag) = B64.decode(tag) else {
-            return false;
-        };
+    /// The payload's fields after checking the signature, the kind and the
+    /// expiry: `kind.exp.fields….nonce.tag`.
+    fn open<'a>(&self, cookie: &'a str, kind: &str) -> Option<Vec<&'a str>> {
+        let (payload, tag) = cookie.rsplit_once('.')?;
+        let tag = B64.decode(tag).ok()?;
         // Constant-time comparison.
-        if self.mac(payload).verify_slice(&tag).is_err() {
-            return false;
+        self.mac(payload).verify_slice(&tag).ok()?;
+        let mut parts: Vec<&str> = payload.split('.').collect();
+        parts.pop()?; // nonce
+        if parts.len() < 2 || parts[0] != kind {
+            return None;
         }
-        let mut parts = payload.splitn(3, '.');
-        let exp: u64 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
-        let generation_in_cookie: i64 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(-1);
-        exp > now_secs() && generation_in_cookie == generation
+        let exp: u64 = parts[1].parse().ok()?;
+        (exp > now_secs()).then(|| parts.split_off(2))
+    }
+
+    /// A signed token of `kind` with numeric/letter `fields`, valid for `ttl`.
+    pub fn issue_token(&self, kind: &str, fields: &[String], ttl: Duration) -> String {
+        let exp = now_secs() + ttl.as_secs();
+        let nonce = B64.encode(crypto::random_bytes::<16>());
+        let mut payload = format!("{kind}.{exp}");
+        for f in fields {
+            payload.push('.');
+            payload.push_str(f);
+        }
+        payload.push('.');
+        payload.push_str(&nonce);
+        self.sign(&payload)
+    }
+
+    /// The fields of a valid token of `kind`.
+    pub fn verify_token(&self, cookie: &str, kind: &str) -> Option<Vec<String>> {
+        self.open(cookie, kind)
+            .map(|v| v.into_iter().map(str::to_string).collect())
+    }
+
+    /// Admin session. `mfa`: logged in with a code (needed from outside).
+    pub fn issue(&self, generation: i64, mfa: bool) -> String {
+        self.issue_token(
+            "a",
+            &[generation.to_string(), if mfa { "m" } else { "l" }.into()],
+            SESSION_TTL,
+        )
+    }
+
+    /// `Some(mfa)` for a valid admin session of this generation.
+    pub fn verify(&self, cookie: &str, generation: i64) -> Option<bool> {
+        let f = self.open(cookie, "a")?;
+        (f.len() == 2 && f[0].parse::<i64>().ok()? == generation).then(|| f[1] == "m")
     }
 }
 
 pub fn set_cookie_header(name: &str, value: &str, max_age: Duration) -> String {
-    // SameSite=Strict blocks cross-site form posts (CSRF). No `Secure`: the app is
-    // served over plain HTTP on the LAN; a reverse proxy with TLS can add it.
+    cookie_header(name, value, max_age, false)
+}
+
+/// SameSite=Strict blocks cross-site form posts (CSRF). `secure` when the
+/// request came in over HTTPS (a proxy says so with X-Forwarded-Proto): on
+/// plain HTTP on the LAN the browser would drop a Secure cookie.
+pub fn cookie_header(name: &str, value: &str, max_age: Duration, secure: bool) -> String {
     format!(
-        "{name}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}",
-        max_age.as_secs()
+        "{name}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}{}",
+        max_age.as_secs(),
+        if secure { "; Secure" } else { "" }
     )
 }
 
@@ -263,6 +300,28 @@ pub async fn reset_ip(db: &SqlitePool, ip: Option<IpAddr>) -> anyhow::Result<u64
 }
 
 #[cfg(test)]
+mod token_tests {
+    use super::*;
+
+    #[test]
+    fn admin_cookie_carries_the_code_flag() {
+        let s = SessionSigner::new([7; 32]);
+        assert_eq!(s.verify(&s.issue(3, true), 3), Some(true));
+        assert_eq!(s.verify(&s.issue(3, false), 3), Some(false));
+        assert_eq!(s.verify(&s.issue(3, true), 4), None, "old generation");
+        let t = s.issue_token("u", &["5".into(), "2".into()], SESSION_TTL);
+        assert_eq!(s.verify(&t, 3), None, "a user token is no admin session");
+        assert_eq!(s.verify_token(&t, "u"), Some(vec!["5".into(), "2".into()]));
+        assert_eq!(s.verify_token(&t, "p"), None);
+        let mut bad = t.clone();
+        bad.replace_range(2..3, "9");
+        assert_eq!(s.verify_token(&bad, "u"), None, "tampered");
+        let other = SessionSigner::new([8; 32]);
+        assert_eq!(other.verify_token(&t, "u"), None, "other key");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -279,17 +338,17 @@ mod tests {
     #[test]
     fn session_cookie() {
         let s = SessionSigner::new([7u8; 32]);
-        let c = s.issue(3);
-        assert!(s.verify(&c, 3));
-        assert!(!s.verify(&c, 4), "old generation must be rejected");
+        let c = s.issue(3, false);
+        assert_eq!(s.verify(&c, 3), Some(false));
+        assert!(s.verify(&c, 4).is_none(), "old generation must be rejected");
         let mut tampered = c.clone();
-        tampered.replace_range(0..1, "9");
-        assert!(!s.verify(&tampered, 3));
+        tampered.replace_range(2..3, "9");
+        assert!(s.verify(&tampered, 3).is_none());
         assert!(
-            !SessionSigner::new([8u8; 32]).verify(&c, 3),
+            SessionSigner::new([8u8; 32]).verify(&c, 3).is_none(),
             "other key must be rejected"
         );
-        assert!(!s.verify("garbage", 3));
+        assert!(s.verify("garbage", 3).is_none());
     }
 
     #[tokio::test]

@@ -15,6 +15,7 @@
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::HeaderMap;
@@ -148,7 +149,7 @@ impl Access {
         self.guests.iter().any(|n| n.contains(ip))
     }
 
-    fn is_proxy(&self, ip: IpAddr) -> bool {
+    pub fn is_proxy(&self, ip: IpAddr) -> bool {
         self.proxies.iter().any(|n| n.contains(ip))
     }
 
@@ -209,12 +210,60 @@ pub fn get() -> &'static Access {
     ACCESS.get_or_init(|| Access::from_values(None, None))
 }
 
+/// Internal request header: set (only) by `real_ip` when the client is outside.
+/// Whatever a client sends under this name is removed first.
+const OUTSIDE_HEADER: &str = "x-m3usort-outside";
+
+/// A request came through a proxy that isn't in M3USORT_TRUSTED_PROXIES.
+static UNTRUSTED_PROXY_SEEN: AtomicBool = AtomicBool::new(false);
+
+/// Outside = from an address outside the guest networks, or through a proxy
+/// that isn't trusted (an X-Forwarded-For header from anyone but a trusted
+/// proxy). So a missing or wrong M3USORT_TRUSTED_PROXIES never lets an
+/// internet visitor in as a LAN guest; with it set, the real address decides.
+fn outside(peer: IpAddr, client: IpAddr, headers: &HeaderMap) -> bool {
+    outside_in(get(), peer, client, headers)
+}
+
+fn outside_in(a: &Access, peer: IpAddr, client: IpAddr, headers: &HeaderMap) -> bool {
+    (headers.contains_key("x-forwarded-for") && !a.is_proxy(peer.to_canonical()))
+        || !a.is_guest_network(client)
+}
+
+/// The client is outside (see `outside`); for handlers that only have headers.
+pub fn is_outside(headers: &HeaderMap) -> bool {
+    headers.contains_key(OUTSIDE_HEADER)
+}
+
+/// Came in over HTTPS at the proxy: cookies can be Secure.
+pub fn is_https(headers: &HeaderMap) -> bool {
+    headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.eq_ignore_ascii_case("https"))
+}
+
+/// Requests came through a proxy that isn't trusted (shown on the Users page).
+pub fn untrusted_proxy_seen() -> bool {
+    UNTRUSTED_PROXY_SEEN.load(Ordering::Relaxed)
+}
+
 /// Outermost layer: replace the peer address with the real client address
 /// (via a trusted proxy), so every handler (login lockout, playlist, wizard)
-/// sees the client, not the proxy.
+/// sees the client, not the proxy; and mark requests from outside.
 pub async fn real_ip(mut req: Request, next: Next) -> Response {
+    req.headers_mut().remove(OUTSIDE_HEADER);
     if let Some(ConnectInfo(peer)) = req.extensions().get::<ConnectInfo<SocketAddr>>().copied() {
         let ip = get().client_ip(peer.ip(), req.headers());
+        if req.headers().contains_key("x-forwarded-for")
+            && !get().is_proxy(peer.ip().to_canonical())
+        {
+            UNTRUSTED_PROXY_SEEN.store(true, Ordering::Relaxed);
+        }
+        if outside(peer.ip(), ip, req.headers()) {
+            req.headers_mut()
+                .insert(OUTSIDE_HEADER, axum::http::HeaderValue::from_static("1"));
+        }
         if ip != peer.ip() {
             req.extensions_mut()
                 .insert(ConnectInfo(SocketAddr::new(ip, peer.port())));
@@ -229,29 +278,34 @@ fn open_path(p: &str) -> bool {
         || p == "/favicon.png"
         || p == "/favicon.ico"
         || p == "/login"
+        || p.starts_with("/login/") // own checks: a pending login
+        || p == "/logout"
         || p == "/api/version"
         || p == "/setup"
         || p.starts_with("/setup/") // own gate: setup window + guest network
         || p.starts_with("/m3u/") // playlist password
 }
 
-/// Guest pages need a guest network or an admin login. Admin pages are
-/// guarded separately (always the password).
+/// Guest pages: free on the home network; from outside an admin login or a
+/// user login (password + code). Admin pages are guarded separately.
 pub async fn guest_gate(State(st): State<AppState>, req: Request, next: Next) -> Response {
-    let path = req.uri().path();
-    if !st.is_setup_done() || open_path(path) {
+    let path = req.uri().path().to_string();
+    if !st.is_setup_done() || open_path(&path) {
         return next.run(req).await;
+    }
+    if !is_outside(req.headers()) || st.is_admin(req.headers()).await {
+        return next.run(req).await;
+    }
+    if let Some(user) = crate::users::session_user(&st, req.headers()).await {
+        return crate::users::VIEWER.scope(user, next.run(req)).await;
     }
     let ip = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|c| c.0.ip())
         .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
-    if get().is_guest_network(ip) || st.is_admin(req.headers()).await {
-        return next.run(req).await;
-    }
-    tracing::debug!("{ip} is outside the guest networks; login required for {path}");
-    Redirect::to("/login?outside=1").into_response()
+    tracing::debug!("{ip} is outside; login required for {path}");
+    Redirect::to("/login").into_response()
 }
 
 /// Shown on the admin page.
@@ -320,6 +374,31 @@ mod tests {
         let a = Access::from_values(Some("192.168.0.0/24, oops"), None);
         assert!(a.is_guest_network(ip("192.168.0.9")));
         assert!(!a.is_guest_network(ip("10.0.0.1")));
+    }
+
+    #[test]
+    fn outside_through_proxies() {
+        let mut xff = HeaderMap::new();
+        xff.append("x-forwarded-for", HeaderValue::from_static("8.8.8.8"));
+        let mut lan_xff = HeaderMap::new();
+        lan_xff.append("x-forwarded-for", HeaderValue::from_static("192.168.0.5"));
+        let none = HeaderMap::new();
+        // Untrusted proxy: anything through it is outside.
+        let a = Access::from_values(None, None);
+        assert!(!outside_with(&a, ip("192.168.0.2"), &none));
+        assert!(outside_with(&a, ip("192.168.0.2"), &xff));
+        assert!(outside_with(&a, ip("192.168.0.2"), &lan_xff));
+        // Trusted proxy: the real client decides.
+        let t = Access::from_values(None, Some("192.168.0.2"));
+        assert!(outside_with(&t, ip("192.168.0.2"), &xff));
+        assert!(!outside_with(&t, ip("192.168.0.2"), &lan_xff));
+        // Header from a LAN device that isn't the proxy: outside (can't be trusted).
+        assert!(outside_with(&t, ip("192.168.0.77"), &lan_xff));
+        assert!(outside_with(&t, ip("8.8.4.4"), &none));
+    }
+
+    fn outside_with(a: &Access, peer: IpAddr, h: &HeaderMap) -> bool {
+        outside_in(a, peer, a.client_ip(peer, h), h)
     }
 
     #[test]

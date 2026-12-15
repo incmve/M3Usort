@@ -95,12 +95,16 @@ impl AppState {
         self.setup_done.store(true, Ordering::SeqCst);
     }
 
+    /// A valid admin session. From outside only one made with a code.
     pub async fn is_admin(&self, headers: &HeaderMap) -> bool {
         let Some(cookie) = auth::read_cookie(headers, ADMIN_COOKIE) else {
             return false;
         };
         let generation = s::session_generation(&self.db).await.unwrap_or(-1);
-        self.signer.verify(cookie, generation)
+        match self.signer.verify(cookie, generation) {
+            Some(with_code) => with_code || !crate::access::is_outside(headers),
+            None => false,
+        }
     }
 }
 
@@ -111,6 +115,10 @@ pub struct Page {
     pub version: String,
     pub is_admin: bool,
     pub show_nav: bool,
+    /// Login pages from outside: only the name and "Log in" in the header.
+    pub minimal_nav: bool,
+    /// User logged in from outside ("" otherwise): "Log out" in the header.
+    pub user: String,
 }
 
 impl Page {
@@ -120,12 +128,22 @@ impl Page {
             version: version::version_line(),
             is_admin: false,
             show_nav: false,
+            minimal_nav: false,
+            user: crate::users::viewer(),
+        }
+    }
+    /// Login steps from outside.
+    pub fn login(title: &str) -> Self {
+        Self {
+            show_nav: true,
+            minimal_nav: true,
+            ..Self::new(title)
         }
     }
     pub fn admin(title: &str) -> Self {
         Self::nav(title, true)
     }
-    fn nav(title: &str, is_admin: bool) -> Self {
+    pub fn nav(title: &str, is_admin: bool) -> Self {
         Self {
             is_admin,
             show_nav: true,
@@ -169,6 +187,13 @@ pub fn app_router(state: AppState) -> Router {
         .route("/import/preview", post(import_preview))
         .route("/import/apply", post(import_apply))
         .route("/backups", get(backups_page))
+        .route("/users", get(crate::users::users_page))
+        .route("/users/new", post(crate::users::user_new))
+        .route(
+            "/users/admin-code",
+            get(crate::users::admin_code_page).post(crate::users::admin_code_save),
+        )
+        .route("/users/{id}/{action}", post(crate::users::user_action))
         .route("/backups/run", post(backups_run))
         .route("/backups/download/{name}", get(backups_download))
         .route("/backups/delete/{name}", post(backups_delete))
@@ -249,6 +274,19 @@ pub fn app_router(state: AppState) -> Router {
             get(setup::show_step).post(setup::submit_step),
         )
         .route("/login", get(login_page).post(login))
+        .route(
+            "/login/password",
+            get(crate::users::password_page).post(crate::users::password_save),
+        )
+        .route(
+            "/login/setup",
+            get(crate::users::setup_page).post(crate::users::setup_save),
+        )
+        .route(
+            "/login/code",
+            get(crate::users::code_page).post(crate::users::code_check),
+        )
+        .route("/logout", post(crate::users::logout))
         .nest("/admin", admin)
         .merge(admin_top)
         .layer(middleware::from_fn_with_state(
@@ -296,7 +334,7 @@ async fn require_admin(State(st): State<AppState>, req: Request, next: Next) -> 
 #[template(path = "home.html")]
 struct HomeTpl {
     page: Page,
-    update_banner: Option<(bool, String, String)>,
+    update_banner: Option<(String, String, String)>,
     stats: catalog::Stats,
     running: bool,
     message: String,
@@ -334,7 +372,7 @@ async fn home(
 ) -> Response {
     let u = st.update.read().await.clone();
     let update_banner = match (u.latest, u.release_url) {
-        (Some(latest), Some(url)) if u.update_available => Some((u.beta, latest, url)),
+        (Some(latest), Some(url)) if u.update_available => Some((u.channel.clone(), latest, url)),
         _ => None,
     };
     let stats = match catalog::stats(&st.db).await {
@@ -1844,6 +1882,7 @@ async fn api_version_check(State(st): State<AppState>) -> Response {
     let mut r = Json(serde_json::json!({
         "state": state,
         "beta": u.beta,
+        "channel": u.channel,
         "latest": u.latest,
         "url": u.release_url,
         "error": u.error,
@@ -1884,6 +1923,13 @@ async fn login_page(
     headers: HeaderMap,
     Query(q): Query<LoginQuery>,
 ) -> Response {
+    if crate::access::is_outside(&headers) {
+        if st.is_admin(&headers).await || crate::users::session_user(&st, &headers).await.is_some()
+        {
+            return Redirect::to("/").into_response();
+        }
+        return crate::users::outside_login_page(String::new(), String::new());
+    }
     if st.is_admin(&headers).await {
         return Redirect::to("/admin").into_response();
     }
@@ -1897,6 +1943,8 @@ async fn login_page(
 
 #[derive(Deserialize)]
 struct LoginForm {
+    #[serde(default)]
+    name: Option<String>,
     password: String,
     #[serde(default)]
     outside: Option<String>,
@@ -1958,9 +2006,14 @@ async fn verify_and_upgrade(
 
 async fn login(
     State(st): State<AppState>,
+    headers: HeaderMap,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Form(form): Form<LoginForm>,
 ) -> Response {
+    if crate::access::is_outside(&headers) {
+        let name = form.name.unwrap_or_default();
+        return crate::users::login_outside(&st, addr.ip(), &headers, &name, form.password).await;
+    }
     let outside = form.outside.is_some();
     match check_admin_password(&st, addr, form.password).await {
         Err(error) => render(LoginTpl {
@@ -1973,7 +2026,7 @@ async fn login(
             let generation = s::session_generation(&st.db).await.unwrap_or(0);
             with_admin_cookie(
                 Redirect::to(if outside { "/" } else { "/admin" }).into_response(),
-                &st.signer.issue(generation),
+                &st.signer.issue(generation, false),
             )
         }
     }
@@ -2480,6 +2533,7 @@ struct PasswordChange {
 
 async fn change_admin_password(
     State(st): State<AppState>,
+    headers: HeaderMap,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Form(f): Form<PasswordChange>,
 ) -> Response {
@@ -2526,7 +2580,11 @@ async fn change_admin_password(
         Vec::new(),
     )
     .await;
-    with_admin_cookie(resp, &st.signer.issue(generation))
+    with_admin_cookie(
+        resp,
+        &st.signer
+            .issue(generation, crate::access::is_outside(&headers)),
+    )
 }
 
 async fn change_playlist_password(

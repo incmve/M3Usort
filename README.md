@@ -45,13 +45,23 @@ each one); you don't edit `docker-compose.yml`.
 - **Guests** (no login, only from your own networks): browse Movies, Series and New,
   add titles to the library, manage the Wanted list, watch Live TV (the admin can
   turn that off on the Playlist page).
-- **Admin**: also Library, Playlist, Jellyfin and Admin.
-- Outside your networks every page asks for the admin password. By default your
-  networks are the private LAN ranges and Tailscale addresses (100.x); change with
-  `M3USORT_GUEST_NETWORKS`. Through a Tailscale subnet router you arrive with the
-  router's LAN address, so that counts as LAN. Behind a reverse proxy, set
-  `M3USORT_TRUSTED_PROXIES`. **Admin → Access** shows the address M3Usort sees for you.
-- 5 wrong passwords lock that IP out for 30 minutes.
+- **Admin**: also Library, Playlist, Jellyfin and Admin. On your own networks the
+  admin password is enough.
+- **Users** (Admin → Users): accounts for logging in from outside. A user can do what
+  a guest can.
+- **From outside your networks** everyone logs in with a name, a password and a
+  6-digit code from an authenticator app (Google Authenticator, Microsoft
+  Authenticator, Aegis, …), with 10 recovery codes for a lost phone. The admin logs
+  in as `admin`, after setting up the admin code once on your own network
+  (Admin → Users).
+- By default your networks are the private LAN ranges and Tailscale addresses
+  (100.x); change with `M3USORT_GUEST_NETWORKS`. Through a Tailscale subnet router
+  you arrive with the router's LAN address, so that counts as LAN.
+- **Behind a reverse proxy** (zoraxy, nginx, …) set `M3USORT_TRUSTED_PROXIES` to the
+  proxy's IP. Without it, everything through the proxy counts as outside (so it
+  always asks for a login) and M3Usort only sees the proxy's address. **Admin →
+  Access** shows the address M3Usort sees for you.
+- 5 wrong passwords or codes lock that IP out for 30 minutes.
 
 ## Backups and logs
 
@@ -73,6 +83,7 @@ docker exec m3usort-rs m3usort version                  # version and commit
 docker exec m3usort-rs m3usort reset-admin              # new admin password
 docker exec m3usort-rs m3usort locked-ips               # IPs that are locked out
 docker exec m3usort-rs m3usort reset-ip 192.168.1.20    # unlock one IP (or --all)
+docker exec m3usort-rs m3usort reset-mfa admin          # remove a login code (admin or a user name)
 docker exec m3usort-rs m3usort restore /data/backups/<file>   # then: docker restart m3usort-rs
 ```
 
@@ -106,7 +117,7 @@ apikey = "<generate with: docker run --rm qmcgaw/gluetun genkey>"
   to check right away. It never updates by itself: pull the new image yourself.
 - The `beta` image shows "beta" next to the version and tells you when a newer beta
   build is ready instead of a new release. Beta is always the same as or newer than
-  `latest`.
+  `latest`. The `alpha` image works the same way, for features that aren't in beta yet.
 - Turn the check off with `M3USORT_UPDATE_CHECK=false` in `.env`; the app then
   never contacts GitHub.
 - What changed per version: [CHANGELOG.md](CHANGELOG.md).

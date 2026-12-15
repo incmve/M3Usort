@@ -1,5 +1,24 @@
 # Changelog
 
+## 3.5.0
+
+### ✨ New features
+
+- Log in from outside your home network with a name, a password and a 6-digit code from an authenticator app
+- User accounts (Admin → Users): create, block, reset a code, give a new temporary password
+- 10 recovery codes per account for a lost phone
+- `m3usort reset-mfa NAME` removes a code from the command line (also for the admin)
+- Notification when logins from outside are locked after 5 wrong attempts
+
+**Note:** the admin can only log in from outside after setting up the admin code on your home network (Admin → Users). Behind a reverse proxy, set `M3USORT_TRUSTED_PROXIES` to the proxy's IP.
+
+### 🧹 Other changes
+
+- Everything through an untrusted proxy now counts as outside and needs a login (before: guests through the proxy got in without one)
+- From outside, the menu only shows "Log in" until you are logged in
+- Everyone is logged out once after updating
+- New `:alpha` image for trying out features before beta; it shows "alpha" in the footer and reports newer alpha builds
+
 ## 3.4.0
 
 ### ✨ New features

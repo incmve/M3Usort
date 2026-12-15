@@ -1425,7 +1425,7 @@ pub async fn finish(State(st): State<AppState>, headers: HeaderMap) -> Response 
 
     // Log the admin in straight away.
     let generation = s::session_generation(&st.db).await.unwrap_or(0);
-    let cookie = st.signer.issue(generation);
+    let cookie = st.signer.issue(generation, false);
     let mut resp = Redirect::to("/admin?welcome=1").into_response();
     let h = resp.headers_mut();
     h.append(

@@ -22,21 +22,37 @@ pub const COMMIT: &str = match option_env!("M3USORT_GIT_SHA") {
     None => "dev",
 };
 
-/// Image channel, baked in by CI (`M3USORT_CHANNEL`): "beta" for the beta image,
-/// "latest" otherwise (also for local builds).
+/// Image channel, baked in by CI (`M3USORT_CHANNEL`): "beta" or "alpha" for
+/// those test images (built from the branch of that name), "latest" otherwise
+/// (also for local builds).
 pub const CHANNEL: &str = match option_env!("M3USORT_CHANNEL") {
     Some(s) => s,
     None => "latest",
 };
 
+/// A test image (beta or alpha): it follows its branch's builds, not releases.
 pub fn is_beta() -> bool {
-    CHANNEL.eq_ignore_ascii_case("beta")
+    test_channel().is_some()
 }
 
-/// Newest successful CI run of the beta branch: its image is on the registries.
-const BETA_RUNS_URL: &str = "https://api.github.com/repos/incmve/M3Usort/actions/runs?branch=beta&status=success&per_page=1";
-/// The changelog as it is on the beta branch (what the new beta build brings).
-const BETA_CHANGELOG_URL: &str = "https://github.com/incmve/M3Usort/blob/beta/CHANGELOG.md";
+/// "beta" or "alpha" for a test image.
+pub fn test_channel() -> Option<&'static str> {
+    ["beta", "alpha"]
+        .into_iter()
+        .find(|c| CHANNEL.eq_ignore_ascii_case(c))
+}
+
+/// Newest successful CI run of the image's branch: its image is on the registries.
+fn runs_url(branch: &str) -> String {
+    format!(
+        "https://api.github.com/repos/incmve/M3Usort/actions/runs?branch={branch}&status=success&per_page=1"
+    )
+}
+
+/// The changelog as it is on that branch (what the new build brings).
+fn changelog_url(branch: &str) -> String {
+    format!("https://github.com/incmve/M3Usort/blob/{branch}/CHANGELOG.md")
+}
 
 const RELEASES_URL: &str = "https://api.github.com/repos/incmve/M3Usort/releases?per_page=30";
 const TAG_PREFIX: &str = "v";
@@ -48,8 +64,8 @@ pub fn short_commit() -> &'static str {
 }
 
 pub fn version_line() -> String {
-    if is_beta() {
-        format!("m3usort {VERSION} beta ({})", short_commit())
+    if let Some(ch) = test_channel() {
+        format!("m3usort {VERSION} {ch} ({})", short_commit())
     } else {
         format!("m3usort {VERSION} ({})", short_commit())
     }
@@ -60,6 +76,8 @@ pub struct UpdateStatus {
     pub enabled: bool,
     /// Beta image: `latest` is a short commit, `release_url` the beta changelog.
     pub beta: bool,
+    /// "beta", "alpha" or "" (releases).
+    pub channel: String,
     pub latest: Option<String>,
     pub update_available: bool,
     pub release_url: Option<String>,
@@ -94,6 +112,7 @@ pub fn spawn_checker() -> SharedStatus {
     let status: SharedStatus = Arc::new(RwLock::new(UpdateStatus {
         enabled,
         beta: is_beta(),
+        channel: test_channel().unwrap_or_default().to_string(),
         ..Default::default()
     }));
     if !enabled {
@@ -158,7 +177,7 @@ struct Run {
 async fn run_beta_check(status: &SharedStatus) {
     let result = async {
         let runs: Runs = github_client()?
-            .get(BETA_RUNS_URL)
+            .get(runs_url(test_channel().unwrap_or("beta")))
             .header("Accept", "application/vnd.github+json")
             .send()
             .await?
@@ -177,12 +196,13 @@ async fn run_beta_check(status: &SharedStatus) {
             s.update_available = COMMIT != "dev" && !sha.eq_ignore_ascii_case(COMMIT);
             if s.update_available {
                 info!(
-                    "new beta build available: {} -> {}",
+                    "new {} build available: {} -> {}",
+                    test_channel().unwrap_or("beta"),
                     short_commit(),
                     &sha[..7.min(sha.len())]
                 );
             }
-            s.release_url = Some(BETA_CHANGELOG_URL.to_string());
+            s.release_url = Some(changelog_url(test_channel().unwrap_or("beta")));
             s.latest = Some(sha.chars().take(7).collect());
         }
         Ok(None) => debug!("no successful beta build found"),
