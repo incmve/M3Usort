@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.4.1
+
+### 🐛 Fixes
+
+- New titles without an image from the provider get their poster within the hour, instead of only after the nightly jobs or after opening them
+
 ## 3.4.0
 
 ### ✨ New features

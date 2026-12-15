@@ -19,7 +19,7 @@ use crate::web::AppState;
 /// Don't delete anything if the provider suddenly returns less than this share
 /// of what we already have: a half-broken provider response must not wipe the catalog.
 const MIN_SHARE_FOR_REMOVAL: f64 = 0.5;
-const NEW_DAYS: i64 = 7;
+pub const NEW_DAYS: i64 = 7;
 pub const PAGE_SIZE: i64 = 60;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -47,7 +47,7 @@ impl Kind {
             Kind::Series => "series_id",
         }
     }
-    fn image_col(self) -> &'static str {
+    pub fn image_col(self) -> &'static str {
         match self {
             Kind::Movie => "icon",
             Kind::Series => "cover",
@@ -345,6 +345,8 @@ pub async fn refresh(st: &AppState) -> anyhow::Result<String> {
 
     if ok {
         tracing::info!("catalog refreshed in {}s: {msg}", now_secs() - started);
+        let st2 = st.clone();
+        tokio::spawn(async move { crate::enrich::enrich_new_without_image(&st2).await });
         Ok(msg)
     } else {
         tracing::error!("catalog refresh failed: {msg}");
