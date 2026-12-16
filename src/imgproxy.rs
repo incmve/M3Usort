@@ -1,13 +1,16 @@
 //! Images the browser can't load itself, passed through M3Usort.
 //!
-//! Provider images often point to a LAN address (an IPTV proxy rewrites them
-//! to e.g. `http://192.168.0.58:8080/resource/…`) or use plain http. From
-//! outside, a browser can't reach a LAN address at all and waits for a
-//! timeout; on an https page it upgrades http images to https, which the
-//! image server may not answer. Such images are shown as `/img/<kind>/<id>`:
+//! Provider images often point to a LAN address: an IPTV proxy rewrites them
+//! to e.g. `http://192.168.0.58:8080/resource/…`. From outside, a browser
+//! can't reach a LAN address at all and waits for a timeout. Such images are
+//! shown as `/img/<kind>/<id>`:
 //! M3Usort looks the address up in its own catalog (so this is no open
 //! proxy), fetches it once and keeps it in `imgcache/` (about 200 MB, oldest
 //! removed first).
+//!
+//! Only LAN addresses: M3Usort never fetches from an internet host here, so
+//! provider traffic keeps going through whatever the LAN proxy routes it over
+//! (e.g. a VPN), never straight from M3Usort.
 
 use std::net::IpAddr;
 use std::path::{Path as FsPath, PathBuf};
@@ -35,15 +38,15 @@ pub fn init(data_dir: &FsPath) {
     let _ = DIR.set(data_dir.join("imgcache"));
 }
 
-/// An address a browser elsewhere may not be able to load: plain http, or a
-/// host on a private network (LAN IP, loopback, link-local, `localhost`,
-/// `*.local`, `*.lan`, `*.home`, `*.internal`).
+/// An address a browser elsewhere can't load: a host on a private network
+/// (LAN IP, loopback, link-local, `localhost`, `*.local`, `*.lan`, `*.home`,
+/// `*.internal`). Internet hosts are never fetched by M3Usort.
 pub fn needs_proxy(url: &str) -> bool {
     let Ok(u) = reqwest::Url::parse(url) else {
         return false;
     };
-    if u.scheme() == "http" {
-        return true;
+    if !matches!(u.scheme(), "http" | "https") {
+        return false;
     }
     match u.host() {
         Some(url::Host::Ipv4(ip)) => private(IpAddr::V4(ip)),
@@ -236,7 +239,10 @@ mod tests {
         assert!(needs_proxy(
             "http://192.168.0.58:8080/resource/abc/aHR0cHM6/x.jpg"
         ));
-        assert!(needs_proxy("http://provider.example/x.jpg"), "plain http");
+        assert!(
+            !needs_proxy("http://provider.example/x.jpg"),
+            "internet host: never fetched by M3Usort (provider traffic stays on its own route)"
+        );
         assert!(needs_proxy("https://10.0.0.5/x.jpg"));
         assert!(needs_proxy("https://nas.local/x.jpg"));
         assert!(needs_proxy("https://[fd00::1]/x.jpg"));
