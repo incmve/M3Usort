@@ -14,6 +14,31 @@
 .ul .top{display:flex;gap:.8rem;align-items:center;flex-wrap:wrap}.ul .when{margin-left:auto}
 .ul .acts{display:flex;flex-wrap:wrap;gap:.35rem;margin-top:.5rem}.ul .acts form{margin:0}.ul .btn{padding:.35rem .75rem}
 .badge.on{background:#1f3a2a;color:#8fd19e}.badge.wait{background:#3a321f;color:#e0c070}.badge.off{background:#3a1f1f;color:#ff9a9a}</style>
+<form method="post" action="/admin/users/mode" class="card" id="modeform">
+  <h2 style="margin-top:0">Login from outside</h2>
+  <label style="display:flex;gap:.5rem;align-items:flex-start;margin:.3rem 0"><input type="radio" name="mode" value="local"{% if !proxy_on %} checked{% endif %}> <span><b>M3Usort accounts</b><br><span class="help">Users below log in with a password and a code from an app.</span></span></label>
+  <label style="display:flex;gap:.5rem;align-items:flex-start;margin:.3rem 0"><input type="radio" name="mode" value="proxy"{% if proxy_on %} checked{% endif %}{% if !proxies_set %} disabled{% endif %}> <span><b>Your reverse proxy</b> (e.g. zoraxy with its own login)<br><span class="help">Everyone the proxy logged in is a guest here. The admin uses the admin password (no code: the proxy's login is the second factor). Only requests from the trusted proxy ({{ proxies }}) that carry a username header count.</span></span></label>
+  {% if !proxies_set %}<p class="help">Needs <code>M3USORT_TRUSTED_PROXIES</code> set to your proxy's IP (then restart).</p>{% endif %}
+  <div style="display:flex;gap:1rem;flex-wrap:wrap;align-items:flex-end;margin-top:.5rem">
+    <div style="min-width:12rem"><label for="ph">Username header from the proxy</label><input type="text" id="ph" name="header" value="{{ proxy_header }}" spellcheck="false"></div>
+    <button class="btn" type="submit">Save</button>
+  </div>
+  <p class="help" style="margin-bottom:0">Zoraxy's own login sends <code>Remote-User</code>. Switching to the reverse proxy <b>deletes all local users</b> (not the admin); switching back logs out all admin sessions.</p>
+</form>
+<script>
+document.getElementById('modeform').addEventListener('submit', (ev) => {
+  const proxy = ev.target.querySelector('input[name=mode][value=proxy]').checked;
+  const n = {{ users.len() }};
+  if (proxy && {% if proxy_on %}false{% else %}true{% endif %} && !confirm('Switch login from outside to your reverse proxy?' + (n ? ' This deletes ' + n + ' local user(s).' : ''))) ev.preventDefault();
+});
+</script>
+{% if proxy_on %}
+<div class="card">
+  <h2 style="margin-top:0">Admin</h2>
+  <p class="help">Guests log in through your reverse proxy; there are no local users. From outside the admin logs in with the admin password after the proxy's login.</p>
+  <a class="btn secondary" href="/admin#adminpw">Change admin password</a>
+</div>
+{% else %}
 <div class="card">
   <h2 style="margin-top:0">Users</h2>
   <p class="help">From outside, everyone logs in with a password and a code from an app. On your home network nobody needs to log in, except the admin for admin pages (password only).</p>
@@ -52,6 +77,7 @@
   </div>
   <p class="help" style="margin-bottom:0">Pass the temporary password on yourself; it works for 7 days. At their first login from outside they choose their own password and set up their code.</p>
 </form>
+{% endif %}
 <script>
 const cb = document.getElementById('copy');
 if (cb) cb.addEventListener('click', () => { navigator.clipboard?.writeText(document.getElementById('tmp').textContent).then(() => cb.textContent = 'Copied'); });

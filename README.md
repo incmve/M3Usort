@@ -61,6 +61,13 @@ each one); you don't edit `docker-compose.yml`.
   proxy's IP. Without it, everything through the proxy counts as outside (so it
   always asks for a login) and M3Usort only sees the proxy's address. **Admin →
   Access** shows the address M3Usort sees for you.
+- **Or let your reverse proxy do the login** (Admin → Users → Login from outside →
+  Your reverse proxy). Everyone your proxy logged in (e.g. zoraxy's own login with
+  passkeys) is a guest in M3Usort; the admin adds the admin password, no code.
+  M3Usort reads the username from the `Remote-User` header (zoraxy 3.3.5+ sends it;
+  the header name can be changed) and only from `M3USORT_TRUSTED_PROXIES`, which
+  must be set. Requests without it get "log in via your reverse proxy". Switching
+  to this deletes all local users (not the admin).
 - 5 wrong passwords or codes lock that IP out for 30 minutes; 5 wrong codes for one
   account (from any address) lock that account's code step for 30 minutes.
 

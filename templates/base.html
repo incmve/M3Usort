@@ -111,6 +111,8 @@ nav.tabs a{margin-right:1rem}
     <a href="/admin/jellyfin">Jellyfin</a>
     <a href="/admin">Admin</a>
     <form method="post" action="/admin/logout" style="margin:0"><button type="submit">Log out</button></form>
+  {% else if !page.user.is_empty() && page.user_via_proxy %}
+    <span class="help">{{ page.user }}</span> <a href="/login">Admin login</a>
   {% else if !page.user.is_empty() %}
     <form method="post" action="/logout" style="margin:0"><button type="submit">Log out ({{ page.user }})</button></form>
   {% else %}

@@ -592,7 +592,10 @@ pub async fn status(db: &SqlitePool) -> anyhow::Result<Status> {
         chosen: one("SELECT COUNT(*) FROM playlist_groups").await?,
         custom: one("SELECT COUNT(*) FROM playlist_custom").await?,
         last_ok: last_ok.map(catalog::ago).unwrap_or_else(|| "never".into()),
-        last_message: last.as_ref().and_then(|l| l.1.clone()).unwrap_or_default(),
+        last_message: last
+            .as_ref()
+            .and_then(|l| l.1.as_deref().map(crate::logfile::redact))
+            .unwrap_or_default(),
         last_failed: last.is_some_and(|l| l.0 == 0),
     })
 }

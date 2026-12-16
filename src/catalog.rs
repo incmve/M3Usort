@@ -707,6 +707,7 @@ pub async fn stats(db: &SqlitePool) -> anyhow::Result<Stats> {
         last_message: last
             .as_ref()
             .and_then(|l| l.2.clone())
+            .map(|m| crate::logfile::redact(&m))
             .map(|m| if m.chars().count() > 300 { format!("{}…", m.chars().take(300).collect::<String>()) } else { m })
             .unwrap_or_default(),
         last_failed: last.is_some_and(|l| l.1 == 0),

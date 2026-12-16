@@ -119,6 +119,8 @@ pub struct Page {
     pub minimal_nav: bool,
     /// User logged in from outside ("" otherwise): "Log out" in the header.
     pub user: String,
+    /// That user came through the reverse proxy's login (no local logout).
+    pub user_via_proxy: bool,
 }
 
 impl Page {
@@ -129,7 +131,8 @@ impl Page {
             is_admin: false,
             show_nav: false,
             minimal_nav: false,
-            user: crate::users::viewer(),
+            user: crate::users::viewer().name,
+            user_via_proxy: crate::users::viewer().proxy,
         }
     }
     /// Login steps from outside: no menu, no version.
@@ -191,6 +194,7 @@ pub fn app_router(state: AppState) -> Router {
         .route("/backups", get(backups_page))
         .route("/users", get(crate::users::users_page))
         .route("/users/new", post(crate::users::user_new))
+        .route("/users/mode", post(crate::users::mode_save))
         .route(
             "/users/admin-code",
             get(crate::users::admin_code_page).post(crate::users::admin_code_save),
@@ -1937,6 +1941,18 @@ async fn login_page(
     headers: HeaderMap,
     Query(q): Query<LoginQuery>,
 ) -> Response {
+    if crate::access::is_outside(&headers) && crate::users::proxy_mode().is_some() {
+        if st.is_admin(&headers).await && crate::users::proxy_user(&headers).is_some() {
+            return Redirect::to("/admin").into_response();
+        }
+        return crate::users::proxy_admin_login(
+            &st,
+            std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
+            &headers,
+            None,
+        )
+        .await;
+    }
     if crate::access::is_outside(&headers) {
         if st.is_admin(&headers).await || crate::users::session_user(&st, &headers).await.is_some()
         {
@@ -2024,6 +2040,10 @@ async fn login(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Form(form): Form<LoginForm>,
 ) -> Response {
+    if crate::access::is_outside(&headers) && crate::users::proxy_mode().is_some() {
+        return crate::users::proxy_admin_login(&st, addr.ip(), &headers, Some(form.password))
+            .await;
+    }
     if crate::access::is_outside(&headers) {
         let name = form.name.unwrap_or_default();
         return crate::users::login_outside(&st, addr.ip(), &headers, &name, form.password).await;

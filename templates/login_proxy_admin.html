@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Admin login</h1>
+<p class="help">Logged in through your reverse proxy as <b>{{ user }}</b>. Enter the M3Usort admin password for the admin pages.</p>
+{% if !error.is_empty() %}<div class="msg err">{{ error }}</div>{% endif %}
+<form method="post" action="/login" class="card" style="max-width:26rem">
+  <input type="text" name="username" value="admin" autocomplete="username" hidden>
+  <label for="password">Admin password</label>
+  <input type="password" id="password" name="password" autocomplete="current-password" data-autofocus>
+  <div class="actions"><a href="/" class="help">Back</a><button class="btn" type="submit">Log in</button></div>
+</form>
+{% endblock %}

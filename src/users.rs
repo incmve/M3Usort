@@ -31,14 +31,141 @@ use crate::auth::{self, SESSION_TTL};
 use crate::settings as s;
 use crate::web::{AppState, Page};
 
-tokio::task_local! {
-    /// Name of the user logged in from outside, for the page header.
-    pub static VIEWER: String;
+/// Who is looking, from outside: a local user, or a user the reverse proxy
+/// logged in (its username header).
+#[derive(Clone, Default)]
+pub struct Viewer {
+    pub name: String,
+    pub proxy: bool,
 }
 
-/// The logged-in user (outside) for this request, or "".
-pub fn viewer() -> String {
+tokio::task_local! {
+    /// The visitor logged in from outside, for the page header.
+    pub static VIEWER: Viewer;
+}
+
+/// The visitor logged in from outside for this request (empty name: none).
+pub fn viewer() -> Viewer {
     VIEWER.try_with(Clone::clone).unwrap_or_default()
+}
+
+// ---------------------------------------------------------------- login mode
+
+/// Setting: "local" (M3Usort accounts with codes) or "proxy" (a reverse proxy
+/// such as zoraxy logs people in; they are guests here).
+const MODE_KEY: &str = "outside_login";
+/// Setting: the header the proxy puts the username in.
+const PROXY_HEADER_KEY: &str = "proxy_user_header";
+pub const DEFAULT_PROXY_HEADER: &str = "Remote-User";
+
+/// Some(header name) in reverse-proxy mode; read on every request, so cached.
+static PROXY_MODE: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+pub fn proxy_mode() -> Option<String> {
+    PROXY_MODE.read().ok().and_then(|g| g.clone())
+}
+
+async fn load_mode(db: &SqlitePool) {
+    let mode = s::get(db, MODE_KEY)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let header = s::get(db, PROXY_HEADER_KEY)
+        .await
+        .ok()
+        .flatten()
+        .filter(|h| !h.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_PROXY_HEADER.to_string());
+    if let Ok(mut g) = PROXY_MODE.write() {
+        *g = (mode == "proxy").then_some(header);
+    }
+}
+
+/// The username a trusted proxy sent (reverse-proxy mode only).
+pub fn proxy_user(headers: &HeaderMap) -> Option<String> {
+    let name = proxy_mode()?;
+    if !access::via_trusted_proxy(headers) {
+        return None;
+    }
+    let v = headers.get(name.as_str())?.to_str().ok()?.trim();
+    (!v.is_empty() && v.len() <= 128).then(|| v.to_string())
+}
+
+#[derive(Template)]
+#[template(path = "login_proxy_required.html")]
+struct ProxyRequiredTpl {
+    page: Page,
+}
+
+/// From outside in reverse-proxy mode without the proxy's login.
+pub fn proxy_required_page() -> Response {
+    let mut r = render(ProxyRequiredTpl {
+        page: Page::login("Log in"),
+    });
+    *r.status_mut() = axum::http::StatusCode::FORBIDDEN;
+    r
+}
+
+#[derive(Template)]
+#[template(path = "login_proxy_admin.html")]
+pub struct ProxyAdminLoginTpl {
+    pub page: Page,
+    pub user: String,
+    pub error: String,
+}
+
+/// Admin login from outside in reverse-proxy mode: the proxy already did the
+/// strong part (passkey etc.), so the admin password is enough here.
+pub async fn proxy_admin_login(
+    st: &AppState,
+    ip: IpAddr,
+    headers: &HeaderMap,
+    password: Option<String>,
+) -> Response {
+    let Some(user) = proxy_user(headers) else {
+        return proxy_required_page();
+    };
+    let page = |error: String| {
+        render(ProxyAdminLoginTpl {
+            page: Page::login("Admin login"),
+            user: user.clone(),
+            error,
+        })
+    };
+    let Some(password) = password else {
+        return page(String::new());
+    };
+    if let Err(min) = st.limiter.check(ip).await {
+        return page(format!(
+            "Too many wrong attempts. Try again in {min} minutes."
+        ));
+    }
+    let hash = s::get(&st.db, s::ADMIN_PASSWORD_HASH)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    if !verify_off_thread(password, hash).await {
+        st.limiter.fail(ip).await;
+        tracing::warn!("wrong admin password from outside ({user} via proxy, {ip})");
+        return page("Wrong password.".into());
+    }
+    st.limiter.reset(ip).await;
+    tracing::info!("admin logged in from outside ({user} via proxy, {ip})");
+    let _ = s::set(&st.db, ADMIN_LAST_LOGIN, &now().to_string()).await;
+    let generation = s::session_generation(&st.db).await.unwrap_or(0);
+    let mut resp = Redirect::to("/admin").into_response();
+    resp.headers_mut().append(
+        header::SET_COOKIE,
+        cookie(
+            crate::auth::ADMIN_COOKIE,
+            &st.signer.issue(generation, true),
+            SESSION_TTL,
+            headers,
+        ),
+    );
+    resp
 }
 
 pub const USER_COOKIE: &str = "m3usort_user";
@@ -83,6 +210,7 @@ pub async fn ensure_table(db: &SqlitePool) -> sqlx::Result<()> {
     )
     .execute(db)
     .await?;
+    load_mode(db).await;
     Ok(())
 }
 
@@ -389,6 +517,9 @@ fn clear(name: &str) -> header::HeaderValue {
 
 /// The user of a valid user session (from outside), or None.
 pub async fn session_user(st: &AppState, headers: &HeaderMap) -> Option<String> {
+    if proxy_mode().is_some() {
+        return None;
+    }
     let c = auth::read_cookie(headers, USER_COOKIE)?;
     let f = st.signer.verify_token(c, "u")?;
     let (id, sgen) = (
@@ -406,6 +537,9 @@ struct Pending {
 }
 
 async fn pending(st: &AppState, headers: &HeaderMap) -> Option<Pending> {
+    if proxy_mode().is_some() {
+        return None; // the proxy logs people in; no local login steps
+    }
     let c = auth::read_cookie(headers, PENDING_COOKIE)?;
     let f = st.signer.verify_token(c, "p")?;
     match f.first()?.as_str() {
@@ -959,6 +1093,12 @@ struct UsersTpl {
     users: Vec<ListRow>,
     suggestion: String,
     proxy_warning: bool,
+    /// Reverse-proxy mode is on.
+    proxy_on: bool,
+    proxy_header: String,
+    /// M3USORT_TRUSTED_PROXIES is set (needed for reverse-proxy mode).
+    proxies_set: bool,
+    proxies: String,
 }
 
 fn when(ts: i64) -> String {
@@ -1019,6 +1159,15 @@ async fn users_render(
         users,
         suggestion: temp_password(),
         proxy_warning: access::untrusted_proxy_seen() && access::get().proxies.is_empty(),
+        proxy_on: proxy_mode().is_some(),
+        proxy_header: s::get(&st.db, PROXY_HEADER_KEY)
+            .await
+            .ok()
+            .flatten()
+            .filter(|h| !h.trim().is_empty())
+            .unwrap_or_else(|| DEFAULT_PROXY_HEADER.to_string()),
+        proxies_set: !access::get().proxies.is_empty(),
+        proxies: access::describe_proxies(),
     })
 }
 
@@ -1169,6 +1318,88 @@ pub async fn user_action(
     };
     tracing::info!("user '{}': {action}", u.name);
     users_render(&st, &headers, msg, String::new(), shown).await
+}
+
+#[derive(Deserialize)]
+pub struct ModeForm {
+    mode: String,
+    #[serde(default)]
+    header: String,
+}
+
+fn valid_header(h: &str) -> bool {
+    (1..=64).contains(&h.len()) && h.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+/// Admin → Users → "Login from outside": M3Usort accounts or the reverse proxy.
+pub async fn mode_save(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Form(f): Form<ModeForm>,
+) -> Response {
+    let err = |e: &str| Redirect::to(&format!("/admin/users?err={}", urlencode(e))).into_response();
+    let header = f.header.trim().to_string();
+    let was_proxy = proxy_mode().is_some();
+    match f.mode.as_str() {
+        "proxy" => {
+            if access::get().proxies.is_empty() {
+                return err(
+                    "Set M3USORT_TRUSTED_PROXIES to your reverse proxy's IP first (and restart): otherwise M3Usort can't tell who came through it.",
+                );
+            }
+            let header = if header.is_empty() {
+                DEFAULT_PROXY_HEADER.to_string()
+            } else {
+                header
+            };
+            if !valid_header(&header) {
+                return err("Header name: letters, digits and dashes only (e.g. Remote-User).");
+            }
+            let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM users")
+                .fetch_all(&st.db)
+                .await
+                .unwrap_or_default();
+            for id in &ids {
+                clear_code(&st, Who::User(*id)).await;
+            }
+            let _ = sqlx::query("DELETE FROM users").execute(&st.db).await;
+            let _ = s::set(&st.db, PROXY_HEADER_KEY, &header).await;
+            let _ = s::set(&st.db, MODE_KEY, "proxy").await;
+            load_mode(&st.db).await;
+            tracing::info!(
+                "login from outside: reverse proxy (header {header}); {} local user(s) deleted",
+                ids.len()
+            );
+            let msg = if was_proxy {
+                format!("Saved: the proxy's username header is {header}.")
+            } else {
+                format!(
+                    "Login from outside now goes through your reverse proxy (header {header}). {} local user(s) deleted.",
+                    ids.len()
+                )
+            };
+            Redirect::to(&format!("/admin/users?msg={}", urlencode(&msg))).into_response()
+        }
+        "local" => {
+            let _ = s::set(&st.db, MODE_KEY, "local").await;
+            load_mode(&st.db).await;
+            if was_proxy {
+                // Admin sessions made through the proxy had no M3Usort code.
+                let _ = s::bump_session_generation(&st.db).await;
+                tracing::info!(
+                    "login from outside: M3Usort accounts; all admin sessions logged out"
+                );
+                let _ = headers;
+                return Redirect::to("/login").into_response();
+            }
+            Redirect::to("/admin/users").into_response()
+        }
+        _ => Redirect::to("/admin/users").into_response(),
+    }
+}
+
+fn urlencode(s: &str) -> String {
+    url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
 }
 
 /// Admin → Users → "Set up code" for the admin (only on the home network).

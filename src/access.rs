@@ -214,6 +214,15 @@ pub fn get() -> &'static Access {
 /// Whatever a client sends under this name is removed first.
 const OUTSIDE_HEADER: &str = "x-m3usort-outside";
 
+/// Internal request header: set (only) by `real_ip` when the request came
+/// from a trusted proxy. Whatever a client sends under this name is removed.
+const VIA_PROXY_HEADER: &str = "x-m3usort-via-proxy";
+
+/// The request came from a trusted proxy (so its identity headers count).
+pub fn via_trusted_proxy(headers: &HeaderMap) -> bool {
+    headers.contains_key(VIA_PROXY_HEADER)
+}
+
 /// A request came through a proxy that isn't in M3USORT_TRUSTED_PROXIES.
 static UNTRUSTED_PROXY_SEEN: AtomicBool = AtomicBool::new(false);
 
@@ -253,8 +262,13 @@ pub fn untrusted_proxy_seen() -> bool {
 /// sees the client, not the proxy; and mark requests from outside.
 pub async fn real_ip(mut req: Request, next: Next) -> Response {
     req.headers_mut().remove(OUTSIDE_HEADER);
+    req.headers_mut().remove(VIA_PROXY_HEADER);
     if let Some(ConnectInfo(peer)) = req.extensions().get::<ConnectInfo<SocketAddr>>().copied() {
         let ip = get().client_ip(peer.ip(), req.headers());
+        if get().is_proxy(peer.ip().to_canonical()) {
+            req.headers_mut()
+                .insert(VIA_PROXY_HEADER, axum::http::HeaderValue::from_static("1"));
+        }
         if req.headers().contains_key("x-forwarded-for")
             && !get().is_proxy(peer.ip().to_canonical())
         {
@@ -292,11 +306,24 @@ pub async fn guest_gate(State(st): State<AppState>, req: Request, next: Next) ->
     if !st.is_setup_done() || open_path(&path) {
         return next.run(req).await;
     }
-    if !is_outside(req.headers()) || st.is_admin(req.headers()).await {
+    if !is_outside(req.headers()) {
         return next.run(req).await;
     }
-    if let Some(user) = crate::users::session_user(&st, req.headers()).await {
-        return crate::users::VIEWER.scope(user, next.run(req)).await;
+    // Reverse-proxy mode: only what came through the proxy's login gets in
+    // (also the admin: no admin cookie works without it).
+    if crate::users::proxy_mode().is_some() {
+        let Some(name) = crate::users::proxy_user(req.headers()) else {
+            return crate::users::proxy_required_page();
+        };
+        let viewer = crate::users::Viewer { name, proxy: true };
+        return crate::users::VIEWER.scope(viewer, next.run(req)).await;
+    }
+    if st.is_admin(req.headers()).await {
+        return next.run(req).await;
+    }
+    if let Some(name) = crate::users::session_user(&st, req.headers()).await {
+        let viewer = crate::users::Viewer { name, proxy: false };
+        return crate::users::VIEWER.scope(viewer, next.run(req)).await;
     }
     let ip = req
         .extensions()
@@ -305,6 +332,20 @@ pub async fn guest_gate(State(st): State<AppState>, req: Request, next: Next) ->
         .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
     tracing::debug!("{ip} is outside; login required for {path}");
     Redirect::to("/login").into_response()
+}
+
+/// "192.168.1.3/32" or "none".
+pub fn describe_proxies() -> String {
+    let a = get();
+    if a.proxies.is_empty() {
+        "none".to_string()
+    } else {
+        a.proxies
+            .iter()
+            .map(Net::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
 }
 
 /// Shown on the admin page.
