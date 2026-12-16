@@ -281,6 +281,7 @@ fn open_path(p: &str) -> bool {
         || p.starts_with("/login/") // own checks: a pending login
         || p == "/logout"
         || p == "/api/version"
+        || p == "/api/version/check" // the footer on the login page; at most once a minute
         || p == "/setup"
         || p.starts_with("/setup/") // own gate: setup window + guest network
         || p.starts_with("/m3u/") // playlist password

@@ -205,9 +205,15 @@ async fn run_beta_check(status: &SharedStatus) {
             s.release_url = Some(changelog_url(test_channel().unwrap_or("beta")));
             s.latest = Some(sha.chars().take(7).collect());
         }
-        Ok(None) => debug!("no successful beta build found"),
+        Ok(None) => debug!(
+            "no successful {} build found",
+            test_channel().unwrap_or("beta")
+        ),
         Err(e) => {
-            warn!("beta update check failed: {e:#}");
+            warn!(
+                "{} update check failed: {e:#}",
+                test_channel().unwrap_or("beta")
+            );
             s.error = Some(format!("{e:#}"));
         }
     }
