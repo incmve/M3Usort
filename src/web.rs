@@ -273,6 +273,7 @@ pub fn app_router(state: AppState) -> Router {
             "/setup/{step}",
             get(setup::show_step).post(setup::submit_step),
         )
+        .route("/img/{kind}/{id}", get(crate::imgproxy::serve))
         .route("/login", get(login_page).post(login))
         .route(
             "/login/password",
@@ -1026,6 +1027,13 @@ async fn detail(
     } else {
         String::new()
     };
+    let ikind = if is_movie {
+        catalog::Kind::Movie
+    } else {
+        catalog::Kind::Series
+    };
+    let image = crate::imgproxy::shown(ikind, id, &image, false);
+    let fallback = crate::imgproxy::shown(ikind, id, &fallback, true);
     let is_admin = st.is_admin(&headers).await;
     let collections = match (&lib, is_movie && is_admin) {
         (Some((folder, _)), true) if crate::jellyfin::conn(&st).await.is_some() => {

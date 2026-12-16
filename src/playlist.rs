@@ -331,6 +331,19 @@ fn initials(name: &str) -> String {
 
 /// The live channels of the sorted playlist, grouped as players see them:
 /// the custom group first, then the chosen groups, each name once.
+/// The logo of one playlist entry (for `/img/live/<pos>`).
+pub async fn logo_of(db: &SqlitePool, pos: i64) -> Option<String> {
+    let extinf: String = sqlx::query_scalar("SELECT extinf FROM m3u_entries WHERE pos = ?")
+        .bind(pos)
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten()?;
+    attr(&extinf, "tvg-logo")
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+}
+
 pub async fn live_channels(db: &SqlitePool) -> anyhow::Result<Vec<LiveGroup>> {
     let custom_title = s::get(db, s::CUSTOM_GROUP_TITLE)
         .await?
@@ -346,12 +359,18 @@ pub async fn live_channels(db: &SqlitePool) -> anyhow::Result<Vec<LiveGroup>> {
         if !seen.insert(name.clone()) {
             return;
         }
+        let logo = attr(extinf, "tvg-logo")
+            .unwrap_or_default()
+            .trim()
+            .to_string();
         let ch = Channel {
             pos,
-            logo: attr(extinf, "tvg-logo")
-                .unwrap_or_default()
-                .trim()
-                .to_string(),
+            // A logo on a LAN address or plain http goes through M3Usort.
+            logo: if crate::imgproxy::needs_proxy(&logo) {
+                format!("/img/live/{pos}")
+            } else {
+                logo
+            },
             initials: initials(&name),
             name,
         };

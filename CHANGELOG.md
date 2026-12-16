@@ -19,6 +19,13 @@
 - Everyone is logged out once after updating
 - New `:alpha` image for trying out features before beta; it shows "alpha" in the footer and reports newer alpha builds
 
+## 3.4.2
+
+### 🐛 Fixes
+
+- Posters and channel logos load from outside your home network: images on a LAN address (e.g. rewritten by an IPTV proxy) or plain http now go through M3Usort, instead of timing out in the browser
+- Tiles show the TMDB poster first and the provider's image as fallback, like the detail page
+
 ## 3.4.1
 
 ### 🐛 Fixes
