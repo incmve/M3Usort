@@ -1,5 +1,7 @@
 # Moving from the Python M3Usort
 
+[← README](../README.md)
+
 Install the new version **next to** your Python install, take over your settings in
 its setup wizard, test it, and only then switch the Python one off. Your Python
 install is never changed, so you can always go back.

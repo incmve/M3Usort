@@ -21,6 +21,7 @@
 - From outside, the menu only shows "Log in" until you are logged in
 - Everyone is logged out once after updating
 - New `:alpha` image for trying out features before beta; it shows "alpha" in the footer and reports newer alpha builds
+- README is short now; the details moved to pages in `docs/`, and `.env.example` has examples for the network settings
 
 ### 🔒 Security
 

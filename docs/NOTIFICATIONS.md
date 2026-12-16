@@ -1,5 +1,7 @@
 # Notifications
 
+[← README](../README.md)
+
 Admin → Notifications. Fill in Telegram, Home Assistant or both; an empty
 channel is not used. **Save & send test** saves and checks the channels.
 

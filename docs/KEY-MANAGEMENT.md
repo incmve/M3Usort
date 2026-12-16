@@ -1,5 +1,7 @@
 # Key management
 
+[← README](../README.md)
+
 M3Usort stores credentials (provider/proxy login, Jellyfin API key, TMDB API key,
 SMB password, Gluetun API key, Telegram bot token) encrypted in its SQLite database. The key that encrypts them is **not**
 in the database. It is the `M3USORT_KEY` line in your `.env`.
