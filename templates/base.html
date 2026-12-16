@@ -148,7 +148,7 @@ document.addEventListener('submit', async (ev) => {
   } catch (e) { b.textContent = label; b.disabled = false; alert('Request failed: ' + e); }
 });
 </script>
-<footer{% block footclass %}{% endblock %}><a href="#" id="ver" class="ver" title="Check for updates">{{ page.version }}</a><span id="verres"></span></footer>
+<footer{% block footclass %}{% endblock %}>{% if !page.version.is_empty() %}<a href="#" id="ver" class="ver" title="Check for updates">{{ page.version }}</a><span id="verres"></span>{% endif %}</footer>
 <script>
 // Tap the version to check GitHub for a newer release (the app asks at most once a minute).
 (function () {

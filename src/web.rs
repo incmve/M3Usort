@@ -132,13 +132,15 @@ impl Page {
             user: crate::users::viewer(),
         }
     }
-    /// Login steps from outside.
+    /// Login steps from outside: no menu, no version.
     pub fn login(title: &str) -> Self {
-        Self {
+        let mut page = Self {
             show_nav: true,
             minimal_nav: true,
             ..Self::new(title)
-        }
+        };
+        page.version.clear();
+        page
     }
     pub fn admin(title: &str) -> Self {
         Self::nav(title, true)
@@ -1913,12 +1915,16 @@ struct LoginTpl {
 }
 
 /// Outside the guest networks the menu is hidden: every link would lead back here.
+/// Login pages never show the version: only logged-in visitors (and guests
+/// on the home network) see which version runs.
 fn login_page_frame(outside: bool) -> Page {
-    if outside {
+    let mut page = if outside {
         Page::new("Login")
     } else {
         Page::nav("Admin login", false)
-    }
+    };
+    page.version.clear();
+    page
 }
 
 #[derive(Deserialize)]
