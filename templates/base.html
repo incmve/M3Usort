@@ -153,7 +153,9 @@ document.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     out.innerHTML = ' · checking…';
     try {
-      const j = await (await fetch('/api/version/check', {method: 'POST'})).json();
+      const r = await fetch('/api/version/check', {method: 'POST'});
+      if (!r.ok || !(r.headers.get('content-type') || '').includes('json')) throw new Error('HTTP ' + r.status + (r.redirected ? ' (redirected to ' + r.url + ')' : ''));
+      const j = await r.json();
       if (j.state === 'new' && j.beta) out.innerHTML = ' · <span class="v-new">new beta build ' + esc(j.latest) + '</span> · <a href="' + esc(j.url) + '" target="_blank" rel="noopener">Changelog</a>';
       else if (j.state === 'new') out.innerHTML = ' · <span class="v-new">' + esc(j.latest) + ' available</span> · <a href="' + esc(j.url) + '" target="_blank" rel="noopener">Changelog</a>';
       else if (j.state === 'ok') out.innerHTML = ' · <span class="v-ok">up to date</span>';
