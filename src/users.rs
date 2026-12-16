@@ -82,6 +82,23 @@ async fn load_mode(db: &SqlitePool) {
     }
 }
 
+/// Log a reverse-proxy login once per user and address per 12 hours (the proxy
+/// sends the name on every request; there is no login moment here).
+pub fn note_proxy_login(name: &str, ip: Option<IpAddr>) {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    type Seen = HashMap<(String, Option<IpAddr>), i64>;
+    static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+    let t = now();
+    let Ok(mut g) = SEEN.lock() else { return };
+    let seen = g.get_or_insert_with(HashMap::new);
+    seen.retain(|_, at| t - *at < 12 * 3600);
+    if seen.insert((name.to_string(), ip), t).is_none() {
+        let ip = ip.map_or_else(|| "?".into(), |i| i.to_string());
+        tracing::info!("Login: '{name}' via reverse proxy ({ip})");
+    }
+}
+
 /// The username a trusted proxy sent (reverse-proxy mode only).
 pub fn proxy_user(headers: &HeaderMap) -> Option<String> {
     let name = proxy_mode()?;
@@ -148,11 +165,11 @@ pub async fn proxy_admin_login(
         .unwrap_or_default();
     if !verify_off_thread(password, hash).await {
         st.limiter.fail(ip).await;
-        tracing::warn!("wrong admin password from outside ({user} via proxy, {ip})");
+        tracing::warn!("Login failed: wrong admin password ({user} via reverse proxy, {ip})");
         return page("Wrong password.".into());
     }
     st.limiter.reset(ip).await;
-    tracing::info!("admin logged in from outside ({user} via proxy, {ip})");
+    tracing::info!("Login: admin from outside ({user} via reverse proxy, {ip})");
     let _ = s::set(&st.db, ADMIN_LAST_LOGIN, &now().to_string()).await;
     let generation = s::session_generation(&st.db).await.unwrap_or(0);
     let mut resp = Redirect::to("/admin").into_response();
@@ -721,7 +738,7 @@ pub async fn login_outside(
 
 async fn failed(st: &AppState, ip: IpAddr, name: &str) -> Response {
     st.limiter.fail(ip).await;
-    tracing::warn!("failed login from outside for '{name}' from {ip}");
+    tracing::warn!("Login failed: '{name}' from outside, wrong name or password ({ip})");
     if st.limiter.check(ip).await.is_err() {
         crate::notify::problem(
             st,
@@ -914,6 +931,7 @@ pub struct CodeForm {
 
 pub async fn setup_save(
     State(st): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<std::net::SocketAddr>,
     headers: HeaderMap,
     Form(f): Form<CodeForm>,
 ) -> Response {
@@ -926,6 +944,11 @@ pub async fn setup_save(
     match setup_confirm(&st, p.who, &p.name, &f.code).await {
         Err(e) => setup_render(&st, p.who, &p.name, "/login/setup", e).await,
         Ok(codes) => {
+            tracing::info!(
+                "Login: '{}' from outside, first time with the new code ({})",
+                p.name,
+                addr.ip()
+            );
             let page = render(RecoveryTpl {
                 page: Page::login("Your recovery codes"),
                 codes,
@@ -1008,7 +1031,10 @@ pub async fn code_check(
         let ok = use_recovery(&st, p.who, &f.recovery).await;
         if ok {
             let left = recovery_hashes(&st, p.who).await.len();
-            tracing::warn!("'{}' logged in with a recovery code; {left} left", p.name);
+            tracing::warn!(
+                "Login: '{}' from outside with a recovery code ({ip}); {left} left",
+                p.name
+            );
         }
         ok
     } else {
@@ -1028,9 +1054,12 @@ pub async fn code_check(
     };
     if !ok {
         st.limiter.fail(ip).await;
-        tracing::warn!("wrong code for '{}' from {ip}", p.name);
+        tracing::warn!("Login failed: wrong code for '{}' ({ip})", p.name);
         if code_failed(&st.db, p.who).await {
-            tracing::warn!("code step of '{}' locked for 30 minutes", p.name);
+            tracing::warn!(
+                "Login failed: code step of '{}' locked for 30 minutes",
+                p.name
+            );
             crate::notify::problem(
                 &st,
                 &format!("code-lock-{}", p.name),
@@ -1049,7 +1078,7 @@ pub async fn code_check(
     }
     st.limiter.reset(ip).await;
     code_ok(&st.db, p.who).await;
-    tracing::info!("'{}' logged in from outside ({ip})", p.name);
+    tracing::info!("Login: '{}' from outside ({ip})", p.name);
     finish(&st, p.who, &headers, Redirect::to("/").into_response()).await
 }
 

@@ -190,7 +190,11 @@ const NOTICE_MARKS: &[&str] = &[
 /// The message after the "target: " part ("m3usort::library: Added: x" → "Added: x").
 fn kind_of(text: &str) -> &'static str {
     let msg = text.split_once(": ").map_or(text, |(_, m)| m);
-    if FILE_MARKS.iter().any(|m| msg.starts_with(m)) {
+    if msg.starts_with("Login failed: ") {
+        "loginfail"
+    } else if msg.starts_with("Login: ") {
+        "login"
+    } else if FILE_MARKS.iter().any(|m| msg.starts_with(m)) {
         "file"
     } else if NOTICE_MARKS.iter().any(|m| msg.starts_with(m)) {
         "notice"
@@ -266,6 +270,11 @@ mod tests {
             "notice"
         );
         assert_eq!(kind_of("m3usort::catalog: catalog refreshed"), "");
+        assert_eq!(kind_of("m3usort::web: Login: admin (192.168.1.5)"), "login");
+        assert_eq!(
+            kind_of("m3usort::users: Login failed: wrong code for 'eve' (8.8.8.8)"),
+            "loginfail"
+        );
     }
 
     #[test]

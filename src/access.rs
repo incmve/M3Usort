@@ -315,6 +315,11 @@ pub async fn guest_gate(State(st): State<AppState>, req: Request, next: Next) ->
         let Some(name) = crate::users::proxy_user(req.headers()) else {
             return crate::users::proxy_required_page();
         };
+        let ip = req
+            .extensions()
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|c| c.0.ip());
+        crate::users::note_proxy_login(&name, ip);
         let viewer = crate::users::Viewer { name, proxy: true };
         return crate::users::VIEWER.scope(viewer, next.run(req)).await;
     }

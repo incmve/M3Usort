@@ -2003,7 +2003,7 @@ async fn check_admin_password(
         Ok(())
     } else {
         st.limiter.fail(ip).await;
-        tracing::warn!("wrong admin password from {ip}");
+        tracing::warn!("Login failed: wrong admin password ({ip})");
         Err("Wrong password.".into())
     }
 }
@@ -2056,7 +2056,7 @@ async fn login(
             outside,
         }),
         Ok(()) => {
-            tracing::info!("admin logged in from {}", addr.ip());
+            tracing::info!("Login: admin ({})", addr.ip());
             let generation = s::session_generation(&st.db).await.unwrap_or(0);
             with_admin_cookie(
                 Redirect::to(if outside { "/" } else { "/admin" }).into_response(),

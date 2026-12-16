@@ -251,7 +251,7 @@ impl LoginLimiter {
             .await;
             if n == i64::from(MAX_FAILURES) {
                 tracing::warn!(
-                    "too many failed logins from {ip}; locked for {} minutes (clear with: m3usort reset-ip {ip})",
+                    "Login failed: too many failed logins from {ip}; locked for {} minutes (clear with: m3usort reset-ip {ip})",
                     LOCKOUT.as_secs() / 60
                 );
             }
