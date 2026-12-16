@@ -26,6 +26,10 @@
 - Posters and channel logos load from outside your home network: images on a LAN address (e.g. rewritten by an IPTV proxy) now go through M3Usort, instead of timing out in the browser
 - Tiles show the TMDB poster first and the provider's image as fallback, like the detail page
 
+### 🧹 Other changes
+
+- The version is only shown to logged-in visitors and guests on your home network, no longer on the login page
+
 ## 3.4.1
 
 ### 🐛 Fixes
