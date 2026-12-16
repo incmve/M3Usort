@@ -9,6 +9,7 @@ mod db;
 mod enrich;
 mod files;
 mod gluetun;
+mod imgproxy;
 mod integrations;
 mod jellyfin;
 mod jfcollections;
@@ -123,6 +124,7 @@ async fn serve() -> anyhow::Result<()> {
     std::fs::create_dir_all(&cfg.data_dir)
         .with_context(|| format!("cannot create data dir {}", cfg.data_dir.display()))?;
     let _lock = lock_data_dir(&cfg)?;
+    imgproxy::init(&cfg.data_dir);
     if let Err(e) = logfile::enable(&cfg.data_dir.join("logs")) {
         tracing::warn!("no log files (log viewer empty): {e}");
     }
