@@ -45,7 +45,7 @@
 })();
 </script>
 {% endif %}
-{% if page.is_admin %}
+{% if page.rights.refresh %}
 <div class="card">
   {% if running %}
     <p><strong>Catalog refresh running…</strong> Reload this page in a minute.</p>

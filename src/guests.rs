@@ -13,12 +13,14 @@ use sqlx::SqlitePool;
 use crate::settings as s;
 use crate::web::AppState;
 
-/// Setting: comma-separated rights guests have ("dashboard,browse,add,wanted,live").
+/// Setting: comma-separated rights guests have ("dashboard,refresh,browse,add,wanted,live").
 const KEY: &str = "guest_rights";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rights {
     pub dashboard: bool,
+    /// "Refresh catalog now" on the dashboard (needs dashboard).
+    pub refresh: bool,
     pub browse: bool,
     pub add: bool,
     pub wanted: bool,
@@ -28,6 +30,7 @@ pub struct Rights {
 impl Rights {
     pub const ALL: Rights = Rights {
         dashboard: true,
+        refresh: true,
         browse: true,
         add: true,
         wanted: true,
@@ -37,8 +40,10 @@ impl Rights {
     fn parse(v: &str) -> Rights {
         let has = |k: &str| v.split(',').any(|p| p.trim() == k);
         let browse = has("browse");
+        let dashboard = has("dashboard");
         Rights {
-            dashboard: has("dashboard"),
+            dashboard,
+            refresh: dashboard && has("refresh"),
             browse,
             add: browse && has("add"),
             wanted: has("wanted"),
@@ -49,6 +54,7 @@ impl Rights {
     fn encode(self) -> String {
         [
             (self.dashboard, "dashboard"),
+            (self.refresh, "refresh"),
             (self.browse, "browse"),
             (self.add, "add"),
             (self.wanted, "wanted"),
@@ -77,11 +83,19 @@ impl Rights {
     }
 }
 
-static RIGHTS: std::sync::RwLock<Rights> = std::sync::RwLock::new(Rights::ALL);
+impl Rights {
+    /// For guests until the admin saves: everything except refreshing the catalog.
+    pub const DEFAULT: Rights = Rights {
+        refresh: false,
+        ..Rights::ALL
+    };
+}
+
+static RIGHTS: std::sync::RwLock<Rights> = std::sync::RwLock::new(Rights::DEFAULT);
 
 /// The guests' rights (cached; read on every page).
 pub fn rights() -> Rights {
-    RIGHTS.read().map(|g| *g).unwrap_or(Rights::ALL)
+    RIGHTS.read().map(|g| *g).unwrap_or(Rights::DEFAULT)
 }
 
 /// Load at startup. The old "Live TV for guests" switch carries over once.
@@ -92,7 +106,7 @@ pub async fn load(db: &SqlitePool) {
             let live_off = s::get(db, s::LIVE_GUESTS).await.ok().flatten().as_deref() == Some("0");
             Rights {
                 live: !live_off,
-                ..Rights::ALL
+                ..Rights::DEFAULT
             }
         }
     };
@@ -104,6 +118,7 @@ pub async fn load(db: &SqlitePool) {
 pub async fn save(db: &SqlitePool, r: Rights) -> anyhow::Result<()> {
     let r = Rights {
         add: r.browse && r.add,
+        refresh: r.dashboard && r.refresh,
         ..r
     };
     s::set(db, KEY, &r.encode()).await?;
@@ -127,32 +142,29 @@ fn needed(method: &Method, path: &str) -> Option<Need> {
     let p = path;
     let under = |base: &str| p == base || p.starts_with(&format!("{base}/"));
     if p == "/" || p == "/api/account" {
-        Some(Need::One(|r| r.dashboard))
+        Some(|r| r.dashboard)
     } else if p == "/catalog/refresh" {
-        Some(Need::Admin)
+        Some(|r| r.refresh)
     } else if (p.starts_with("/library/movie/") || p.starts_with("/library/series/"))
         && method == Method::POST
     {
-        Some(Need::One(|r| r.add))
+        Some(|r| r.add)
     } else if under("/movies") || under("/series") || p == "/new" || under("/actor") {
-        Some(Need::One(|r| r.browse))
+        Some(|r| r.browse)
     } else if under("/wanted") {
-        Some(Need::One(|r| r.wanted))
+        Some(|r| r.wanted)
     } else if under("/live") || p == "/api/live/status" || p == "/static/mpegts.js" {
-        Some(Need::One(|r| r.live))
+        Some(|r| r.live)
     } else if p.starts_with("/img/live/") {
-        Some(Need::One(|r| r.live))
+        Some(|r| r.live)
     } else if p.starts_with("/img/") {
-        Some(Need::One(|r| r.browse || r.wanted))
+        Some(|r| r.browse || r.wanted)
     } else {
         None
     }
 }
 
-enum Need {
-    One(fn(Rights) -> bool),
-    Admin,
-}
+type Need = fn(Rights) -> bool;
 
 #[derive(askama::Template)]
 #[template(path = "guest_none.html")]
@@ -169,11 +181,7 @@ pub async fn gate(State(st): State<AppState>, req: Request, next: Next) -> Respo
         return next.run(req).await;
     }
     let r = rights();
-    let allowed = match need {
-        Need::One(f) => f(r),
-        Need::Admin => false,
-    };
-    if allowed {
+    if need(r) {
         return next.run(req).await;
     }
     if req.method() != Method::GET {
@@ -208,11 +216,7 @@ mod tests {
     fn paths_map_to_rights() {
         let get = Method::GET;
         let post = Method::POST;
-        let check = |m: &Method, p: &str, r: Rights| match needed(m, p) {
-            Some(Need::One(f)) => Some(f(r)),
-            Some(Need::Admin) => Some(false),
-            None => None,
-        };
+        let check = |m: &Method, p: &str, r: Rights| needed(m, p).map(|f| f(r));
         let none = Rights::parse("");
         for p in [
             "/",
@@ -241,7 +245,19 @@ mod tests {
             check(&post, "/wanted/3/delete", Rights::parse("wanted")),
             Some(true)
         );
-        assert_eq!(check(&post, "/catalog/refresh", Rights::ALL), Some(false));
+        assert_eq!(
+            check(&post, "/catalog/refresh", Rights::DEFAULT),
+            Some(false)
+        );
+        assert_eq!(
+            check(
+                &post,
+                "/catalog/refresh",
+                Rights::parse("dashboard,refresh")
+            ),
+            Some(true)
+        );
+        assert!(!Rights::parse("refresh").refresh, "refresh needs dashboard");
         assert_eq!(
             check(&get, "/img/live/4", Rights::parse("browse")),
             Some(false)

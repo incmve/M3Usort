@@ -35,7 +35,8 @@ document.getElementById('modeform').addEventListener('submit', (ev) => {
 <form method="post" action="/admin/users/guests" class="card" id="guestrights">
   <h2 style="margin-top:0">What guests can do</h2>
   <p class="help">Guests are everyone without the admin password: on your home network without login, {% if proxy_on %}and everyone your reverse proxy logged in{% else %}and the users below{% endif %}.</p>
-  <label style="display:flex;gap:.5rem;margin:.35rem 0"><input type="checkbox" name="dashboard" value="1"{% if guests.dashboard %} checked{% endif %}> <span><b>Dashboard</b></span></label>
+  <label style="display:flex;gap:.5rem;margin:.35rem 0"><input type="checkbox" name="dashboard" value="1" id="gr-dash"{% if guests.dashboard %} checked{% endif %}> <span><b>Dashboard</b></span></label>
+  <label style="display:flex;gap:.5rem;margin:.35rem 0 .35rem 1.6rem"><input type="checkbox" name="refresh" value="1" id="gr-refresh"{% if guests.refresh %} checked{% endif %}> <span><b>Refresh catalog now</b> <span class="help">(needs Dashboard; downloads the whole catalog from your provider)</span></span></label>
   <label style="display:flex;gap:.5rem;margin:.35rem 0"><input type="checkbox" name="browse" value="1" id="gr-browse"{% if guests.browse %} checked{% endif %}> <span><b>Browse</b> Movies, Series and New</span></label>
   <label style="display:flex;gap:.5rem;margin:.35rem 0 .35rem 1.6rem"><input type="checkbox" name="add" value="1" id="gr-add"{% if guests.add %} checked{% endif %}> <span><b>Add titles</b> to the library <span class="help">(needs Browse)</span></span></label>
   <label style="display:flex;gap:.5rem;margin:.35rem 0"><input type="checkbox" name="wanted" value="1"{% if guests.wanted %} checked{% endif %}> <span><b>Wanted list</b></span></label>
@@ -44,9 +45,12 @@ document.getElementById('modeform').addEventListener('submit', (ev) => {
 </form>
 <script>
 (() => {
-  const b = document.getElementById('gr-browse'), a = document.getElementById('gr-add');
-  const sync = () => { a.disabled = !b.checked; if (!b.checked) a.checked = false; };
-  b.addEventListener('change', sync); sync();
+  const pair = (p, c) => {
+    p = document.getElementById(p); c = document.getElementById(c);
+    const sync = () => { c.disabled = !p.checked; if (!p.checked) c.checked = false; };
+    p.addEventListener('change', sync); sync();
+  };
+  pair('gr-browse', 'gr-add'); pair('gr-dash', 'gr-refresh');
 })();
 </script>
 {% if proxy_on %}

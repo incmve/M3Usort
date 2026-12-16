@@ -1370,6 +1370,7 @@ pub async fn guest_rights_save(State(st): State<AppState>, body: String) -> Resp
     };
     let r = crate::guests::Rights {
         dashboard: on("dashboard"),
+        refresh: on("refresh"),
         browse: on("browse"),
         add: on("add"),
         wanted: on("wanted"),
