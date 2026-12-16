@@ -21,7 +21,7 @@ docker compose up -d
 2. Run `docker compose up -d` again (Arcane: *Redeploy*). A restart is not enough.
 3. Finish the setup wizard within **10 minutes** of the container starting (missed it? restart). Only the admin password and the provider are needed; the rest can wait for **Admin → Settings**.
 
-Everything in `.env` is explained, with examples, in [.env.example](.env.example). You don't edit `docker-compose.yml`.
+All settings for the container are in [.env.example](.env.example), one line each. You don't edit `docker-compose.yml`.
 
 ## Documentation
 
