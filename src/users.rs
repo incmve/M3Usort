@@ -76,7 +76,58 @@ pub async fn ensure_table(db: &SqlitePool) -> sqlx::Result<()> {
     )
     .execute(db)
     .await?;
+    // Wrong codes per account (any address): 5 lock the code step for 30 min.
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS login_code_fails (
+            who TEXT PRIMARY KEY, fails INTEGER NOT NULL, locked_until INTEGER NOT NULL DEFAULT 0)",
+    )
+    .execute(db)
+    .await?;
     Ok(())
+}
+
+const CODE_FAILS_MAX: i64 = 5;
+const CODE_LOCK_SECS: i64 = 30 * 60;
+
+/// Minutes the code step of this account stays locked, if it is.
+async fn code_locked(db: &SqlitePool, who: Who) -> Option<i64> {
+    let until: i64 = sqlx::query_scalar("SELECT locked_until FROM login_code_fails WHERE who = ?")
+        .bind(who.secret_name())
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten()?;
+    let left = until - now();
+    (left > 0).then(|| (left + 59) / 60)
+}
+
+/// A wrong code for this account; true when that locked it.
+async fn code_failed(db: &SqlitePool, who: Who) -> bool {
+    let fails: i64 = sqlx::query_scalar(
+        "INSERT INTO login_code_fails (who, fails) VALUES (?, 1)
+         ON CONFLICT(who) DO UPDATE SET fails = fails + 1 RETURNING fails",
+    )
+    .bind(who.secret_name())
+    .fetch_one(db)
+    .await
+    .unwrap_or(0);
+    if fails >= CODE_FAILS_MAX {
+        let _ =
+            sqlx::query("UPDATE login_code_fails SET fails = 0, locked_until = ? WHERE who = ?")
+                .bind(now() + CODE_LOCK_SECS)
+                .bind(who.secret_name())
+                .execute(db)
+                .await;
+        return true;
+    }
+    false
+}
+
+async fn code_ok(db: &SqlitePool, who: Who) {
+    let _ = sqlx::query("DELETE FROM login_code_fails WHERE who = ?")
+        .bind(who.secret_name())
+        .execute(db)
+        .await;
 }
 
 // ---------------------------------------------------------------- who
@@ -195,6 +246,7 @@ async fn set_recovery_hashes(st: &AppState, who: Who, hashes: &[String]) {
 
 /// Remove a code and its recovery codes (reset, or before a new setup).
 async fn clear_code(st: &AppState, who: Who) {
+    code_ok(&st.db, who).await;
     let _ = s::delete_secret(&st.db, &who.secret_name()).await;
     let _ = s::delete_secret(&st.db, &who.pending_name()).await;
     set_last_step(st, who, 0).await;
@@ -390,6 +442,14 @@ async fn next_step(st: &AppState, p: &Pending) -> &'static str {
     }
 }
 
+/// Some(the right step) when `here` isn't the step this login is at: the
+/// steps can't be skipped or redone (e.g. choosing a password is only for a
+/// temporary one, so a stolen password can't be used to change it).
+async fn wrong_step(st: &AppState, p: &Pending, here: &str) -> Option<&'static str> {
+    let step = next_step(st, p).await;
+    (step != here).then_some(step)
+}
+
 /// Logged in: session cookie, pending cookie gone, last login noted.
 async fn finish(st: &AppState, who: Who, headers: &HeaderMap, mut resp: Response) -> Response {
     let value = match who {
@@ -503,7 +563,8 @@ pub async fn login_outside(
         }
         Who::User(u.id)
     };
-    st.limiter.reset(ip).await;
+    // No limiter reset here: only a correct code counts as a good login, or
+    // someone with the password could guess codes 4 at a time indefinitely.
     let fields = match who {
         Who::Admin => vec!["a".to_string()],
         Who::User(id) => {
@@ -570,6 +631,9 @@ pub async fn password_page(State(st): State<AppState>, headers: HeaderMap) -> Re
     let Some(p) = pending(&st, &headers).await else {
         return Redirect::to("/login").into_response();
     };
+    if let Some(to) = wrong_step(&st, &p, "/login/password").await {
+        return Redirect::to(to).into_response();
+    }
     render(NewPasswordTpl {
         page: Page::login("Choose a password"),
         name: p.name,
@@ -591,6 +655,9 @@ pub async fn password_save(
     let Some(p) = pending(&st, &headers).await else {
         return Redirect::to("/login").into_response();
     };
+    if let Some(to) = wrong_step(&st, &p, "/login/password").await {
+        return Redirect::to(to).into_response();
+    }
     let Who::User(id) = p.who else {
         return Redirect::to("/login").into_response();
     };
@@ -697,8 +764,8 @@ pub async fn setup_page(State(st): State<AppState>, headers: HeaderMap) -> Respo
     let Some(p) = pending(&st, &headers).await else {
         return Redirect::to("/login").into_response();
     };
-    if p.who == Who::Admin || has_code(&st, p.who).await {
-        return Redirect::to("/login/code").into_response();
+    if let Some(to) = wrong_step(&st, &p, "/login/setup").await {
+        return Redirect::to(to).into_response();
     }
     setup_render(&st, p.who, &p.name, "/login/setup", String::new()).await
 }
@@ -719,8 +786,8 @@ pub async fn setup_save(
     let Some(p) = pending(&st, &headers).await else {
         return Redirect::to("/login").into_response();
     };
-    if p.who == Who::Admin || has_code(&st, p.who).await {
-        return Redirect::to("/login/code").into_response();
+    if let Some(to) = wrong_step(&st, &p, "/login/setup").await {
+        return Redirect::to(to).into_response();
     }
     match setup_confirm(&st, p.who, &p.name, &f.code).await {
         Err(e) => setup_render(&st, p.who, &p.name, "/login/setup", e).await,
@@ -760,8 +827,8 @@ pub async fn code_page(
     let Some(p) = pending(&st, &headers).await else {
         return Redirect::to("/login").into_response();
     };
-    if !has_code(&st, p.who).await {
-        return Redirect::to(next_step(&st, &p).await).into_response();
+    if let Some(to) = wrong_step(&st, &p, "/login/code").await {
+        return Redirect::to(to).into_response();
     }
     render(CodeTpl {
         page: Page::login("Log in"),
@@ -780,6 +847,9 @@ pub async fn code_check(
     let Some(p) = pending(&st, &headers).await else {
         return Redirect::to("/login").into_response();
     };
+    if let Some(to) = wrong_step(&st, &p, "/login/code").await {
+        return Redirect::to(to).into_response();
+    }
     let ip = addr.ip();
     let recovery = !f.recovery.trim().is_empty();
     let again = |error: String| {
@@ -793,6 +863,11 @@ pub async fn code_check(
     if let Err(min) = st.limiter.check(ip).await {
         return again(format!(
             "Too many wrong attempts. Try again in {min} minutes."
+        ));
+    }
+    if let Some(min) = code_locked(&st.db, p.who).await {
+        return again(format!(
+            "Too many wrong codes for this account. Try again in {min} minutes."
         ));
     }
     let ok = if recovery {
@@ -820,6 +895,18 @@ pub async fn code_check(
     if !ok {
         st.limiter.fail(ip).await;
         tracing::warn!("wrong code for '{}' from {ip}", p.name);
+        if code_failed(&st.db, p.who).await {
+            tracing::warn!("code step of '{}' locked for 30 minutes", p.name);
+            crate::notify::problem(
+                &st,
+                &format!("code-lock-{}", p.name),
+                &format!(
+                    "5 wrong codes for '{}' (last from {ip}): code step locked for 30 minutes. Someone may have this password.",
+                    p.name
+                ),
+            )
+            .await;
+        }
         return again(if recovery {
             "That recovery code is not right (or was used before).".into()
         } else {
@@ -827,6 +914,7 @@ pub async fn code_check(
         });
     }
     st.limiter.reset(ip).await;
+    code_ok(&st.db, p.who).await;
     tracing::info!("'{}' logged in from outside ({ip})", p.name);
     finish(&st, p.who, &headers, Redirect::to("/").into_response()).await
 }
@@ -1133,6 +1221,7 @@ pub async fn reset_code_cli(db: &SqlitePool, name: &str) -> anyhow::Result<Strin
     };
     s::delete_secret(db, &who.secret_name()).await?;
     s::delete_secret(db, &who.pending_name()).await?;
+    code_ok(db, who).await;
     match who {
         Who::Admin => {
             s::set(db, ADMIN_STEP, "0").await?;

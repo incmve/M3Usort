@@ -8,6 +8,7 @@
 - User accounts (Admin → Users): create, block, reset a code, give a new temporary password
 - 10 recovery codes per account for a lost phone
 - `m3usort reset-mfa NAME` removes a code from the command line (also for the admin)
+- 5 wrong codes for one account lock its code step for 30 minutes, from any address
 - Notification when logins from outside are locked after 5 wrong attempts
 
 **Note:** the admin can only log in from outside after setting up the admin code on your home network (Admin → Users). Behind a reverse proxy, set `M3USORT_TRUSTED_PROXIES` to the proxy's IP.

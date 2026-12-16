@@ -61,7 +61,8 @@ each one); you don't edit `docker-compose.yml`.
   proxy's IP. Without it, everything through the proxy counts as outside (so it
   always asks for a login) and M3Usort only sees the proxy's address. **Admin →
   Access** shows the address M3Usort sees for you.
-- 5 wrong passwords or codes lock that IP out for 30 minutes.
+- 5 wrong passwords or codes lock that IP out for 30 minutes; 5 wrong codes for one
+  account (from any address) lock that account's code step for 30 minutes.
 
 ## Backups and logs
 
