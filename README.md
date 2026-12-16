@@ -68,6 +68,9 @@ each one); you don't edit `docker-compose.yml`.
   the header name can be changed) and only from `M3USORT_TRUSTED_PROXIES`, which
   must be set. Requests without it get "log in via your reverse proxy". Switching
   to this deletes all local users (not the admin).
+  **In zoraxy, the M3Usort site must use Zoraxy Auth:** only then does zoraxy remove
+  a `Remote-User` header a visitor sends along. With no login or basic auth on that
+  site, anyone can make up a name and get in as a guest.
 - 5 wrong passwords or codes lock that IP out for 30 minutes; 5 wrong codes for one
   account (from any address) lock that account's code step for 30 minutes.
 
@@ -77,7 +80,8 @@ each one); you don't edit `docker-compose.yml`.
   SMB share. **Admin → Backups**: back up now, download, restore, and *Edit settings*
   for the time, how many to keep and the SMB share. On a fresh install you can also
   restore from the wizard's first page.
-- Logs: **Admin → Logs** (14 days, in `logs/` in the data folder).
+- Logs: **Admin → Logs** (14 days, in `logs/` in the data folder). Logins are
+  purple, failed logins magenta; search for `Login` to see only those.
 - The key, backups and restoring with another key:
   [docs/KEY-MANAGEMENT.md](docs/KEY-MANAGEMENT.md).
 

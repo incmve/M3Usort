@@ -10,10 +10,10 @@
 - `m3usort reset-mfa NAME` removes a code from the command line (also for the admin)
 - 5 wrong codes for one account lock its code step for 30 minutes, from any address
 - Notification when logins from outside are locked after 5 wrong attempts
-- Or let your reverse proxy (e.g. zoraxy with passkeys) do the login from outside; its users are guests, the admin adds the admin password
+- Login from outside can also be left to your reverse proxy (e.g. zoraxy with passkeys); its users are guests, the admin adds the admin password
 - Logins and failed logins are logged with "Login:" / "Login failed:" and colored in Admin → Logs
 
-**Note:** the admin can only log in from outside after setting up the admin code on your home network (Admin → Users). Behind a reverse proxy, set `M3USORT_TRUSTED_PROXIES` to the proxy's IP.
+**Note:** the admin can only log in from outside after setting up the admin code on your home network (Admin → Users). Behind a reverse proxy, set `M3USORT_TRUSTED_PROXIES` to the proxy's IP. Letting zoraxy do the login needs Zoraxy Auth on the M3Usort site.
 
 ### 🧹 Other changes
 
