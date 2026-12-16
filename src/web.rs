@@ -1874,12 +1874,16 @@ struct LoginTpl {
 }
 
 /// Outside the guest networks the menu is hidden: every link would lead back here.
+/// Login pages never show the version: only logged-in visitors (and guests
+/// on the home network) see which version runs.
 fn login_page_frame(outside: bool) -> Page {
-    if outside {
+    let mut page = if outside {
         Page::new("Login")
     } else {
         Page::nav("Admin login", false)
-    }
+    };
+    page.version.clear();
+    page
 }
 
 #[derive(Deserialize)]
