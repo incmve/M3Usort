@@ -13,7 +13,7 @@
 - Login from outside can also be left to your reverse proxy (e.g. zoraxy with passkeys); its users are guests, the admin adds the admin password
 - Logins and failed logins are logged with "Login:" / "Login failed:" and colored in Admin → Logs
 
-**Note:** the admin can only log in from outside after setting up the admin code on your home network (Admin → Users). Behind a reverse proxy, set `M3USORT_TRUSTED_PROXIES` to the proxy's IP. Letting zoraxy do the login needs Zoraxy Auth on the M3Usort site.
+**Note:** behind a reverse proxy, set `M3USORT_TRUSTED_PROXIES` to the proxy's IP.
 
 ### 🧹 Other changes
 
@@ -21,7 +21,8 @@
 - From outside, the menu only shows "Log in" until you are logged in
 - Everyone is logged out once after updating
 - New `:alpha` image for trying out features before beta; it shows "alpha" in the footer and reports newer alpha builds
-- README is short now; the details moved to pages in `docs/`; `.env.example` is short, with an example per setting
+- README is short now; the details moved to pages in `docs/`
+- `.env.example` has one short line and an example per setting
 
 ### 🔒 Security
 
