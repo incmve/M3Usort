@@ -1128,6 +1128,7 @@ struct UsersTpl {
     /// M3USORT_TRUSTED_PROXIES is set (needed for reverse-proxy mode).
     proxies_set: bool,
     proxies: String,
+    guests: crate::guests::Rights,
 }
 
 fn when(ts: i64) -> String {
@@ -1197,6 +1198,7 @@ async fn users_render(
             .unwrap_or_else(|| DEFAULT_PROXY_HEADER.to_string()),
         proxies_set: !access::get().proxies.is_empty(),
         proxies: access::describe_proxies(),
+        guests: crate::guests::rights(),
     })
 }
 
@@ -1361,6 +1363,32 @@ fn valid_header(h: &str) -> bool {
 }
 
 /// Admin → Users → "Login from outside": M3Usort accounts or the reverse proxy.
+/// Admin → Users → "What guests can do".
+pub async fn guest_rights_save(State(st): State<AppState>, body: String) -> Response {
+    let on = |k: &str| {
+        url::form_urlencoded::parse(body.as_bytes()).any(|(name, v)| name == k && v == "1")
+    };
+    let r = crate::guests::Rights {
+        dashboard: on("dashboard"),
+        browse: on("browse"),
+        add: on("add"),
+        wanted: on("wanted"),
+        live: on("live"),
+    };
+    match crate::guests::save(&st.db, r).await {
+        Ok(()) => Redirect::to(&format!(
+            "/admin/users?msg={}#guestrights",
+            urlencode("Saved what guests can do.")
+        ))
+        .into_response(),
+        Err(e) => Redirect::to(&format!(
+            "/admin/users?err={}",
+            urlencode(&format!("Could not save: {e}"))
+        ))
+        .into_response(),
+    }
+}
+
 pub async fn mode_save(
     State(st): State<AppState>,
     headers: HeaderMap,

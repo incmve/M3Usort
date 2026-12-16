@@ -9,6 +9,7 @@ mod db;
 mod enrich;
 mod files;
 mod gluetun;
+mod guests;
 mod imgproxy;
 mod integrations;
 mod jellyfin;
@@ -233,6 +234,7 @@ async fn start_app(
     jfcollections::ensure_tables(&pool).await?;
     probe::ensure_table(&pool).await?;
     users::ensure_table(&pool).await?;
+    guests::load(&pool).await;
     let state = web::AppState::new(pool, key, update).await?;
     catalog::spawn_scheduler(state.clone());
     Ok(web::app_router(state))

@@ -6,12 +6,15 @@
 
 | | Where | Login | Can |
 |---|---|---|---|
-| **Guest** | your own networks | none | Movies, Series, New, Wanted, Live TV, add titles |
+| **Guest** | your own networks | none | what you allow (see below) |
 | **User** | outside | name + password + code | same as a guest |
 | **Admin** | anywhere | admin password (+ code from outside) | everything |
 
-- The admin can turn Live TV off for guests on the Playlist page.
-- With [reverse-proxy login](#your-reverse-proxy-eg-zoraxy), people from outside are guests too, after your proxy's login.
+With [reverse-proxy login](#your-reverse-proxy-eg-zoraxy), people from outside are guests too, after your proxy's login.
+
+### What guests can do
+
+**Admin → Users → What guests can do**: Dashboard, Browse (Movies, Series, New), Add titles, Wanted list, Live TV. All on by default. This applies to guests at home, users and proxy users alike. Anything off is gone from the menu and its pages are blocked. With everything off, guests see "nothing here for guests".
 
 ## Your own networks
 

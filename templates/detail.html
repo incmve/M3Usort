@@ -14,7 +14,7 @@
     </div>
     {% if !message.is_empty() %}<div class="msg ok">{{ message }}</div>{% endif %}
     {% if !error.is_empty() %}<div class="msg err">{{ error }}</div>{% endif %}
-    {% if in_library %}<div class="msg ok">✓ {{ library_note }}</div>{% else %}
+    {% if in_library %}<div class="msg ok">✓ {{ library_note }}</div>{% else if page.rights.add %}
     <form method="post" action="/library/{% if is_movie %}movie{% else %}series{% endif %}/{{ id }}" class="add-form" style="margin-bottom:1rem"><button class="btn" type="submit">Add to library</button></form>{% endif %}
     {% if let Some(cb) = collections %}
     <div class="colbox"><b>Collections</b>

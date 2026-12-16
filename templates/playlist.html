@@ -38,13 +38,6 @@
 
 <h2>Live TV page</h2>
 <div class="card">
-  <form method="post" action="/playlist/live-guests" class="actions" style="margin:0">
-    <label style="display:flex;gap:.5rem;align-items:center;margin:0">
-      <input type="checkbox" name="live_guests" value="1"{% if live_guests %} checked{% endif %} onchange="this.form.submit()">
-      Guests can watch Live TV
-    </label>
-    <noscript><button class="btn secondary" type="submit">Save</button></noscript>
-  </form>
-  <p class="help"><a href="/live">Live TV</a> shows the channels of this playlist. Every viewer uses one of your provider connections.</p>
+  <p class="help" style="margin:0"><a href="/live">Live TV</a> shows the channels of this playlist. Every viewer uses one of your provider connections. Whether guests can watch: <a href="/admin/users#guestrights">Admin → Users</a>.</p>
 </div>
 {% endblock %}

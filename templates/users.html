@@ -32,6 +32,23 @@ document.getElementById('modeform').addEventListener('submit', (ev) => {
   if (proxy && {% if proxy_on %}false{% else %}true{% endif %} && !confirm('Switch login from outside to your reverse proxy?' + (n ? ' This deletes ' + n + ' local user(s).' : ''))) ev.preventDefault();
 });
 </script>
+<form method="post" action="/admin/users/guests" class="card" id="guestrights">
+  <h2 style="margin-top:0">What guests can do</h2>
+  <p class="help">Guests are everyone without the admin password: on your home network without login, {% if proxy_on %}and everyone your reverse proxy logged in{% else %}and the users below{% endif %}.</p>
+  <label style="display:flex;gap:.5rem;margin:.35rem 0"><input type="checkbox" name="dashboard" value="1"{% if guests.dashboard %} checked{% endif %}> <span><b>Dashboard</b></span></label>
+  <label style="display:flex;gap:.5rem;margin:.35rem 0"><input type="checkbox" name="browse" value="1" id="gr-browse"{% if guests.browse %} checked{% endif %}> <span><b>Browse</b> Movies, Series and New</span></label>
+  <label style="display:flex;gap:.5rem;margin:.35rem 0 .35rem 1.6rem"><input type="checkbox" name="add" value="1" id="gr-add"{% if guests.add %} checked{% endif %}> <span><b>Add titles</b> to the library <span class="help">(needs Browse)</span></span></label>
+  <label style="display:flex;gap:.5rem;margin:.35rem 0"><input type="checkbox" name="wanted" value="1"{% if guests.wanted %} checked{% endif %}> <span><b>Wanted list</b></span></label>
+  <label style="display:flex;gap:.5rem;margin:.35rem 0"><input type="checkbox" name="live" value="1"{% if guests.live %} checked{% endif %}> <span><b>Live TV</b></span></label>
+  <div class="actions" style="margin-top:.6rem"><span class="help">The admin can always do everything.</span><button class="btn" type="submit">Save</button></div>
+</form>
+<script>
+(() => {
+  const b = document.getElementById('gr-browse'), a = document.getElementById('gr-add');
+  const sync = () => { a.disabled = !b.checked; if (!b.checked) a.checked = false; };
+  b.addEventListener('change', sync); sync();
+})();
+</script>
 {% if proxy_on %}
 <div class="card">
   <h2 style="margin-top:0">Admin</h2>

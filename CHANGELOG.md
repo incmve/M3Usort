@@ -12,6 +12,7 @@
 - Notification when logins from outside are locked after 5 wrong attempts
 - Login from outside can also be left to your reverse proxy (e.g. zoraxy with passkeys); its users are guests, the admin adds the admin password
 - Logins and failed logins are logged with "Login:" / "Login failed:" and colored in Admin → Logs
+- Choose what guests can do (Admin → Users): Dashboard, Browse, Add titles, Wanted list, Live TV
 
 **Note:** behind a reverse proxy, set `M3USORT_TRUSTED_PROXIES` to the proxy's IP.
 
@@ -19,6 +20,8 @@
 
 - Everything through an untrusted proxy now counts as outside and needs a login (before: guests through the proxy got in without one)
 - From outside, the menu only shows "Log in" until you are logged in
+- The "Guests can watch Live TV" switch moved from the Playlist page to Admin → Users (your setting is kept)
+- Guests no longer see the "Refresh catalog now" button and can no longer start a catalog refresh
 - Everyone is logged out once after updating
 - New `:alpha` image for trying out features before beta; it shows "alpha" in the footer and reports newer alpha builds
 - README is short now; the details moved to pages in `docs/`

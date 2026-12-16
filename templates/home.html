@@ -45,6 +45,7 @@
 })();
 </script>
 {% endif %}
+{% if page.is_admin %}
 <div class="card">
   {% if running %}
     <p><strong>Catalog refresh running…</strong> Reload this page in a minute.</p>
@@ -58,6 +59,7 @@
     <button class="btn" type="submit"{% if running %} disabled{% endif %}>Refresh catalog now</button>
   </form>
 </div>
+{% endif %}
 {% if account.is_some() %}
 <script>
 // Connections in use: fresh from the provider on open and every minute while

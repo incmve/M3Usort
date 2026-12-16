@@ -121,6 +121,8 @@ pub struct Page {
     pub user: String,
     /// That user came through the reverse proxy's login (no local logout).
     pub user_via_proxy: bool,
+    /// What this visitor may open (everything for the admin).
+    pub rights: crate::guests::Rights,
 }
 
 impl Page {
@@ -133,6 +135,7 @@ impl Page {
             minimal_nav: false,
             user: crate::users::viewer().name,
             user_via_proxy: crate::users::viewer().proxy,
+            rights: crate::guests::rights(),
         }
     }
     /// Login steps from outside: no menu, no version.
@@ -149,12 +152,20 @@ impl Page {
         Self::nav(title, true)
     }
     pub fn nav(title: &str, is_admin: bool) -> Self {
-        Self {
+        let mut page = Self {
             is_admin,
             show_nav: true,
             ..Self::new(title)
+        };
+        if is_admin {
+            page.rights = crate::guests::Rights::ALL;
         }
+        page
     }
+}
+
+pub fn render_page(t: impl Template) -> Response {
+    render(t)
 }
 
 fn render(t: impl Template) -> Response {
@@ -195,6 +206,7 @@ pub fn app_router(state: AppState) -> Router {
         .route("/users", get(crate::users::users_page))
         .route("/users/new", post(crate::users::user_new))
         .route("/users/mode", post(crate::users::mode_save))
+        .route("/users/guests", post(crate::users::guest_rights_save))
         .route(
             "/users/admin-code",
             get(crate::users::admin_code_page).post(crate::users::admin_code_save),
@@ -240,7 +252,6 @@ pub fn app_router(state: AppState) -> Router {
         .route("/api/enrich-status", get(enrich_status))
         .route("/playlist", get(playlist_page))
         .route("/playlist/refresh", post(playlist_refresh))
-        .route("/playlist/live-guests", post(live_guests_save))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_admin));
 
     Router::new()
@@ -296,6 +307,10 @@ pub fn app_router(state: AppState) -> Router {
         .route("/logout", post(crate::users::logout))
         .nest("/admin", admin)
         .merge(admin_top)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::guests::gate,
+        ))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             crate::access::guest_gate,
@@ -1256,7 +1271,6 @@ fn form_value(body: &str, key: &str) -> String {
 #[template(path = "playlist.html")]
 struct PlaylistTpl {
     page: Page,
-    live_guests: bool,
     message: String,
     status: playlist::Status,
     running: bool,
@@ -1314,7 +1328,6 @@ async fn playlist_page(
         .unwrap_or_else(|| "SERVER:5050".into());
     render(PlaylistTpl {
         page: Page::nav("Playlist", st.is_admin(&headers).await),
-        live_guests: live_guests_allowed(&st).await,
         message: q.msg.unwrap_or_default(),
         status,
         running: st.playlist_running.load(Ordering::SeqCst),
@@ -1325,30 +1338,8 @@ async fn playlist_page(
 
 // ------------------------------------------------------------------ Live TV
 
-async fn live_guests_allowed(st: &AppState) -> bool {
-    !matches!(
-        s::get(&st.db, s::LIVE_GUESTS)
-            .await
-            .ok()
-            .flatten()
-            .as_deref(),
-        Some("0")
-    )
-}
-
-async fn live_guests_save(State(st): State<AppState>, body: String) -> Response {
-    let on = form_value(&body, "live_guests") == "1";
-    if let Err(e) = s::set(&st.db, s::LIVE_GUESTS, if on { "1" } else { "0" }).await {
-        return redirect_with_msg("/playlist", &format!("Could not save: {e}"));
-    }
-    redirect_with_msg(
-        "/playlist",
-        if on {
-            "Guests can watch Live TV."
-        } else {
-            "Only the admin can watch Live TV now."
-        },
-    )
+async fn live_guests_allowed(_st: &AppState) -> bool {
+    crate::guests::rights().live
 }
 
 #[derive(Template)]
