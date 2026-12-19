@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.5.1
+
+### 🐛 Fixes
+
+- Auto-refresh on the log page stays on after switching tabs, filtering or changing the date
+
 ## 3.5.0
 
 ### ✨ New features
@@ -20,7 +26,6 @@
 
 ### 🐛 Fixes
 
-- Auto-refresh on the log page stays on after switching tabs, filtering or changing the date
 - A show whose folder was deleted outside M3Usort (Jellyfin, Sonarr, JellyClean, a file manager) now leaves the library instead of being fetched again every run; when many folders are missing at once, M3Usort assumes the share isn't mounted and leaves them alone
 
 ### 🧹 Other changes
