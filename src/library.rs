@@ -931,6 +931,12 @@ const FILLER: &[&str] = &[
 /// Title words for comparing: lowercase, no accents (Amélie = Amelie), numbers
 /// as digits (Three = III = 3), filler words dropped.
 fn title_words(s: &str) -> Vec<String> {
+    canon_words(s, false)
+}
+
+/// Same as [`title_words`]; `keep_filler` keeps "the", "part" … (for scoring and
+/// for "string" matching, where they are part of the text).
+fn canon_words(s: &str, keep_filler: bool) -> Vec<String> {
     use unicode_normalization::UnicodeNormalization;
     let folded: String = s
         .nfd()
@@ -938,7 +944,7 @@ fn title_words(s: &str) -> Vec<String> {
         .collect();
     crate::tmdbmatch::norm(&folded)
         .split(' ')
-        .filter(|w| !w.is_empty() && !FILLER.contains(w))
+        .filter(|w| !w.is_empty() && (keep_filler || !FILLER.contains(w)))
         .map(|w| {
             let n = match w {
                 "one" | "een" => "1",
@@ -985,40 +991,83 @@ pub fn token_sort_ratio(a: &str, b: &str) -> f64 {
     strsim::normalized_levenshtein(&sorted(a), &sorted(b)) * 100.0
 }
 
-/// Python's matching: "string" = every title containing the term (case-insensitive);
-/// "fuzzy" = the single best title that contains all words of the term and scores
-/// ≥ 75, ties → most recent year, never a year in the future.
-pub fn match_term(term: &str, catalog: &[(i64, String)], fuzzy: bool) -> Vec<(i64, String)> {
+/// A catalog title prepared once per run for [`match_term`].
+pub struct Prepared {
+    pub id: i64,
+    pub name: String,
+    /// Whole name, comparable text ("dune part 3 2026"), for "string".
+    text: String,
+    /// Name without "(year)", with filler words (for the score).
+    bare: String,
+    /// Words of `bare` without filler words (for "all words present").
+    words: HashSet<String>,
+    year: Option<i32>,
+}
+
+pub fn prepare(catalog: &[(i64, String)]) -> Vec<Prepared> {
+    catalog
+        .iter()
+        .map(|(id, name)| {
+            let (bare, year) = strip_year(name);
+            Prepared {
+                id: *id,
+                name: name.clone(),
+                text: canon_words(name, true).join(" "),
+                bare: canon_words(&bare, true).join(" "),
+                words: title_words(&bare).into_iter().collect(),
+                year,
+            }
+        })
+        .collect()
+}
+
+/// Matching a wanted term against the catalog. Both ways ignore case,
+/// punctuation and accents, and see "Three", "III" and "3" as the same.
+/// "string" = every title containing the term; "fuzzy" = the single best title
+/// that has all words of the term (filler words like "the" or "part" don't count)
+/// and scores ≥ 75, ties → most recent year, never a year in the future. A term
+/// with "(year)" only matches that year in fuzzy mode.
+pub fn match_term(term: &str, catalog: &[Prepared], fuzzy: bool) -> Vec<(i64, String)> {
     if !fuzzy {
-        let t = term.to_lowercase();
+        let t = canon_words(term, true).join(" ");
+        if t.is_empty() {
+            return Vec::new();
+        }
         return catalog
             .iter()
-            .filter(|(_, n)| n.to_lowercase().contains(&t))
-            .cloned()
+            .filter(|p| p.text.contains(&t))
+            .map(|p| (p.id, p.name.clone()))
             .collect();
     }
     let this_year = 1970 + (now_secs() / 31_556_952) as i32;
-    let want: HashSet<String> = words(term).into_iter().collect();
-    let mut best: Option<(f64, i32, &(i64, String))> = None;
-    for item in catalog {
-        let (bare, year) = strip_year(&item.1);
-        if year.is_some_and(|y| y > this_year) {
+    let (tbare, tyear) = strip_year(term);
+    let want: HashSet<String> = title_words(&tbare).into_iter().collect();
+    if want.is_empty() {
+        return Vec::new();
+    }
+    let tscore = canon_words(&tbare, true).join(" ");
+    let mut best: Option<(f64, i32, &Prepared)> = None;
+    for p in catalog {
+        if p.year.is_some_and(|y| y > this_year) {
             continue;
         }
-        let have: HashSet<String> = words(&bare).into_iter().collect();
-        if !want.is_subset(&have) {
+        if tyear.is_some() && p.year != tyear {
             continue;
         }
-        let score = token_sort_ratio(term, &bare);
+        if !want.is_subset(&p.words) {
+            continue;
+        }
+        let score = token_sort_ratio(&tscore, &p.bare);
         if score < FUZZY_THRESHOLD {
             continue;
         }
-        let y = year.unwrap_or(0);
+        let y = p.year.unwrap_or(0);
         if best.is_none_or(|(bs, by, _)| score > bs || (score == bs && y > by)) {
-            best = Some((score, y, item));
+            best = Some((score, y, p));
         }
     }
-    best.map(|(_, _, i)| vec![i.clone()]).unwrap_or_default()
+    best.map(|(_, _, p)| vec![(p.id, p.name.clone())])
+        .unwrap_or_default()
 }
 
 async fn process_wanted(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize> {
@@ -1036,6 +1085,7 @@ async fn process_wanted(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize
     let series: Vec<(i64, String)> = sqlx::query_as("SELECT series_id, name FROM series")
         .fetch_all(&st.db)
         .await?;
+    let (movies, series) = (prepare(&movies), prepare(&series));
     let mut written = 0;
     for (id, kind, term) in pending {
         let is_movie = kind == "movie";
@@ -1318,6 +1368,7 @@ mod tests {
             (5, "Inception (2010)".into()),
         ];
         // string: every title containing the term
+        let cat = prepare(&cat);
         assert_eq!(match_term("batman", &cat, false).len(), 4);
         // fuzzy: best single match, newest year on a tie, no future years
         assert_eq!(
@@ -1334,5 +1385,38 @@ mod tests {
             "words must be complete in fuzzy mode"
         );
         assert!(token_sort_ratio("batman the", "The Batman") > 99.0);
+    }
+
+    #[test]
+    fn matching_ignores_numbers_accents_punctuation() {
+        let cat = prepare(&[
+            (1, "Dune: Part Three (2026)".to_string()),
+            (2, "Amélie (2001)".to_string()),
+            (3, "Rocky II (1979)".to_string()),
+            (4, "Dune (2021)".to_string()),
+            (5, "Dune (1984)".to_string()),
+        ]);
+        for fuzzy in [false, true] {
+            for (term, id) in [
+                ("Dune Part 3", 1),
+                ("dune part three", 1),
+                ("Dune: Part III", 1),
+                ("Amelie", 2),
+                ("Rocky 2", 3),
+            ] {
+                let m = match_term(term, &cat, fuzzy);
+                assert!(
+                    m.iter().any(|(i, _)| *i == id),
+                    "{term} fuzzy={fuzzy}: {m:?}"
+                );
+            }
+        }
+        assert_eq!(
+            match_term("Dune (1984)", &cat, true),
+            vec![(5, "Dune (1984)".to_string())]
+        );
+        assert!(
+            match_term("the", &cat, true).is_empty() && match_term("!!", &cat, false).is_empty()
+        );
     }
 }

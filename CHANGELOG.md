@@ -14,6 +14,7 @@
 - Logins and failed logins are logged with "Login:" / "Login failed:" and colored in Admin → Logs
 - Choose what guests can do (Admin → Users): Dashboard, Refresh catalog, Browse, Add titles, Wanted list, Live TV
 - Wanted list asks "Add anyway?" when a similar title is already on it
+- Wanted titles are found regardless of capitals, punctuation, accents or how a number is written ("Dune Part 3" finds "Dune: Part Three"); a year in the term, like "Dune (1984)", only finds that year
 
 **Note:** behind a reverse proxy, set `M3USORT_TRUSTED_PROXIES` to the proxy's IP.
 
