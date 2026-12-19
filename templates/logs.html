@@ -43,6 +43,10 @@
 <script>
 (function () {
   const live = document.getElementById('live');
+  // Auto-refresh is remembered in this browser, so it stays on after switching
+  // tabs, filtering or changing the date, until you turn it off.
+  const KEY = 'm3usort.logs.live';
+  try { if (localStorage.getItem(KEY) === '1') live.checked = true; } catch (e) {}
   let timer = null;
   function arm() {
     clearTimeout(timer);
@@ -51,6 +55,7 @@
     }, 5000);
   }
   live.addEventListener('change', () => {
+    try { localStorage.setItem(KEY, live.checked ? '1' : '0'); } catch (e) {}
     const u = new URL(location.href);
     if (live.checked) u.searchParams.set('live', '1'); else u.searchParams.delete('live');
     history.replaceState(null, '', u); arm();
