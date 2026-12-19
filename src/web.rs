@@ -897,7 +897,7 @@ async fn vod_run(State(st): State<AppState>) -> Response {
     }
     let st2 = st.clone();
     tokio::spawn(async move {
-        let _ = library::run_vod_job(&st2).await;
+        let _ = library::run_vod_job(&st2, true).await;
     });
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     redirect_with_msg(

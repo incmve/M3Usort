@@ -14,6 +14,7 @@
 - Logins and failed logins are logged with "Login:" / "Login failed:" and colored in Admin → Logs
 - Choose what guests can do (Admin → Users): Dashboard, Refresh catalog, Browse, Add titles, Wanted list, Live TV
 - Wanted list asks "Add anyway?" when a similar title is already on it
+- Wanted titles are found regardless of capitals, punctuation, accents or how a number is written ("Dune Part 3" finds "Dune: Part Three"); a year in the term, like "Dune (1984)", only finds that year
 
 **Note:** behind a reverse proxy, set `M3USORT_TRUSTED_PROXIES` to the proxy's IP.
 
@@ -31,6 +32,7 @@
 - New `:alpha` image for trying out features before beta; it shows "alpha" in the footer and reports newer alpha builds
 - README is short now; the details moved to pages in `docs/`
 - `.env.example` has one short line and an example per setting
+- The VOD job log line says when it was started by hand and how many wanted titles were checked
 
 ### 🔒 Security
 
