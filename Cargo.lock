@@ -1334,6 +1334,7 @@ dependencies = [
  "totp-rs",
  "tracing",
  "tracing-subscriber",
+ "unicode-normalization",
  "url",
 ]
 

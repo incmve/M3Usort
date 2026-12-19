@@ -922,17 +922,53 @@ pub enum Likeness {
     Different,
 }
 
+/// Words that don't make a title: "The Batman" and "Batman" are the same film,
+/// and "The" alone is no reason to call two titles similar.
+const FILLER: &[&str] = &[
+    "the", "a", "an", "of", "and", "part", "chapter", "de", "het", "een", "en", "deel",
+];
+
+/// Title words for comparing: lowercase, no accents (Amélie = Amelie), numbers
+/// as digits (Three = III = 3), filler words dropped.
+fn title_words(s: &str) -> Vec<String> {
+    use unicode_normalization::UnicodeNormalization;
+    let folded: String = s
+        .nfd()
+        .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
+        .collect();
+    crate::tmdbmatch::norm(&folded)
+        .split(' ')
+        .filter(|w| !w.is_empty() && !FILLER.contains(w))
+        .map(|w| {
+            let n = match w {
+                "one" | "een" => "1",
+                "two" | "twee" | "ii" => "2",
+                "three" | "drie" | "iii" => "3",
+                "four" | "vier" | "iv" => "4",
+                "five" | "vijf" => "5",
+                "six" | "zes" | "vi" => "6",
+                "seven" | "zeven" | "vii" => "7",
+                "eight" | "acht" | "viii" => "8",
+                "nine" | "negen" | "ix" => "9",
+                "ten" | "tien" => "10",
+                other => other,
+            };
+            n.to_string()
+        })
+        .collect()
+}
+
 pub fn likeness(new: &str, old: &str) -> Likeness {
-    let (a, b) = (crate::tmdbmatch::norm(new), crate::tmdbmatch::norm(old));
-    if a.is_empty() || b.is_empty() {
+    let (wa, wb) = (title_words(new), title_words(old));
+    if wa.is_empty() || wb.is_empty() {
         return Likeness::Different;
     }
-    if a == b {
+    let (sa, sb) = (wa.join(" "), wb.join(" "));
+    if sa == sb {
         return Likeness::Same;
     }
-    let wa: HashSet<&str> = a.split(' ').collect();
-    let wb: HashSet<&str> = b.split(' ').collect();
-    if wa.is_subset(&wb) || wb.is_subset(&wa) || token_sort_ratio(&a, &b) >= 80.0 {
+    let (ha, hb): (HashSet<&String>, HashSet<&String>) = (wa.iter().collect(), wb.iter().collect());
+    if ha.is_subset(&hb) || hb.is_subset(&ha) || token_sort_ratio(&sa, &sb) >= 80.0 {
         Likeness::Similar
     } else {
         Likeness::Different
@@ -1179,9 +1215,16 @@ mod tests {
             Similar
         );
         assert_eq!(likeness("Interstelar", "Interstellar"), Similar);
-        assert_eq!(likeness("The Batman", "Batman Begins"), Different);
+        assert_eq!(likeness("The Batman", "Batman Begins"), Similar); // asked: "The" is filler, one word in common
         assert_eq!(likeness("Alien", "Aliens"), Similar);
         assert_eq!(likeness("Dune", "Dark"), Different);
+        assert_eq!(likeness("Dune part 3", "Dune: Part Three"), Same);
+        assert_eq!(likeness("Rocky II", "Rocky 2"), Same);
+        assert_eq!(likeness("Amélie", "Amelie"), Same);
+        assert_eq!(likeness("The Batman", "Batman"), Same);
+        assert_eq!(likeness("The Thing", "The Office"), Different);
+        assert_eq!(likeness("Dune (2021)", "Dune (1984)"), Different);
+        assert_eq!(likeness("Toy Story 3", "Toy Story"), Similar);
     }
 
     use super::*;
