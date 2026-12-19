@@ -700,6 +700,15 @@ struct WantedTpl {
     wanted_movies: Vec<WantedRow>,
     wanted_series: Vec<WantedRow>,
     found: Vec<WantedRow>,
+    /// A new term looks like one already on the list: ask first.
+    confirm: Option<WantedConfirm>,
+}
+
+pub struct WantedConfirm {
+    kind: String,
+    term: String,
+    /// (term on the list, "on the wanted list" / "found on 12-12-2026")
+    similar: Vec<(String, String)>,
 }
 
 /// Wanted list: for guests too (the Library page is admin-only).
@@ -707,6 +716,15 @@ async fn wanted_page(
     State(st): State<AppState>,
     headers: HeaderMap,
     Query(q): Query<MsgQuery>,
+) -> Response {
+    wanted_render(&st, &headers, q.msg.unwrap_or_default(), None).await
+}
+
+async fn wanted_render(
+    st: &AppState,
+    headers: &HeaderMap,
+    message: String,
+    confirm: Option<WantedConfirm>,
 ) -> Response {
     let rows: Vec<WantedDbRow> = match sqlx::query_as(
         "SELECT id, kind, term, created_at, last_check, found_at, found_names FROM wanted ORDER BY id DESC LIMIT 300",
@@ -747,11 +765,12 @@ async fn wanted_page(
         }
     }
     render(WantedTpl {
-        page: Page::nav("Wanted", st.is_admin(&headers).await),
-        message: q.msg.unwrap_or_default(),
+        page: Page::nav("Wanted", st.is_admin(headers).await),
+        message,
         wanted_movies: movies,
         wanted_series: series,
         found,
+        confirm,
     })
 }
 
@@ -759,16 +778,62 @@ async fn wanted_page(
 struct WantedForm {
     kind: String,
     term: String,
+    /// "Add anyway" after the similar-titles question.
+    #[serde(default)]
+    confirm: String,
 }
 
-async fn wanted_add(State(st): State<AppState>, Form(f): Form<WantedForm>) -> Response {
+async fn wanted_add(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Form(f): Form<WantedForm>,
+) -> Response {
     let term: String = f.term.trim().chars().take(200).collect();
     let kind = if f.kind == "series" {
         "series"
     } else {
         "movie"
     };
-    let msg = if term.chars().filter(|c| c.is_alphanumeric()).count() < 2 {
+    let long_enough = term.chars().filter(|c| c.is_alphanumeric()).count() >= 2;
+    if long_enough {
+        let rows: Vec<(String, Option<i64>)> =
+            sqlx::query_as("SELECT term, found_at FROM wanted WHERE kind = ? ORDER BY id DESC")
+                .bind(kind)
+                .fetch_all(&st.db)
+                .await
+                .unwrap_or_default();
+        use crate::library::{Likeness, likeness};
+        // The same title still being searched for: nothing to ask.
+        if let Some((t, _)) = rows
+            .iter()
+            .find(|(t, f)| f.is_none() && likeness(&term, t) == Likeness::Same)
+        {
+            return redirect_with_msg("/wanted", &format!("'{t}' is already on the wanted list."));
+        }
+        if f.confirm != "1" {
+            let similar: Vec<(String, String)> = rows
+                .iter()
+                .filter(|(t, _)| likeness(&term, t) != Likeness::Different)
+                .take(10)
+                .map(|(t, found)| {
+                    let state = match found {
+                        Some(at) => format!("found on {}", crate::localtime::date(*at)),
+                        None => "on the wanted list".to_string(),
+                    };
+                    (t.clone(), state)
+                })
+                .collect();
+            if !similar.is_empty() {
+                let confirm = WantedConfirm {
+                    kind: kind.to_string(),
+                    term,
+                    similar,
+                };
+                return wanted_render(&st, &headers, String::new(), Some(confirm)).await;
+            }
+        }
+    }
+    let msg = if !long_enough {
         "Type at least 2 letters or digits.".to_string()
     } else {
         match sqlx::query(

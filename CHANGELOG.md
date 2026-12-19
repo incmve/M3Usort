@@ -13,6 +13,7 @@
 - Login from outside can also be left to your reverse proxy (e.g. zoraxy with passkeys); its users are guests, the admin adds the admin password
 - Logins and failed logins are logged with "Login:" / "Login failed:" and colored in Admin → Logs
 - Choose what guests can do (Admin → Users): Dashboard, Refresh catalog, Browse, Add titles, Wanted list, Live TV
+- Wanted list asks "Add anyway?" when a similar title is already on it
 
 **Note:** behind a reverse proxy, set `M3USORT_TRUSTED_PROXIES` to the proxy's IP.
 

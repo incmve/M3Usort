@@ -911,6 +911,34 @@ fn words(s: &str) -> Vec<String> {
         .collect()
 }
 
+/// How a new wanted term relates to one already on the list.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Likeness {
+    /// Same words ("Dune" / "dune", "Grey's Anatomy" / "Greys Anatomy").
+    Same,
+    /// One contains all words of the other ("Dune" / "Dune Part Three"), or
+    /// nearly the same spelling ("Interstellar" / "Interstelar").
+    Similar,
+    Different,
+}
+
+pub fn likeness(new: &str, old: &str) -> Likeness {
+    let (a, b) = (crate::tmdbmatch::norm(new), crate::tmdbmatch::norm(old));
+    if a.is_empty() || b.is_empty() {
+        return Likeness::Different;
+    }
+    if a == b {
+        return Likeness::Same;
+    }
+    let wa: HashSet<&str> = a.split(' ').collect();
+    let wb: HashSet<&str> = b.split(' ').collect();
+    if wa.is_subset(&wb) || wb.is_subset(&wa) || token_sort_ratio(&a, &b) >= 80.0 {
+        Likeness::Similar
+    } else {
+        Likeness::Different
+    }
+}
+
 /// fuzzywuzzy's token_sort_ratio, approximated with normalized Levenshtein (0..100).
 pub fn token_sort_ratio(a: &str, b: &str) -> f64 {
     let sorted = |s: &str| {
@@ -1139,6 +1167,23 @@ pub async fn maybe_run_vod(st: &AppState) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn wanted_likeness() {
+        use super::Likeness::*;
+        assert_eq!(likeness("Dune", "dune"), Same);
+        assert_eq!(likeness("Grey's Anatomy", "Greys Anatomy"), Same);
+        assert_eq!(likeness("Dune", "Dune Part Three"), Similar);
+        assert_eq!(
+            likeness("Dune: Part Three", "dune part three (2026)"),
+            Similar
+        );
+        assert_eq!(likeness("Interstelar", "Interstellar"), Similar);
+        assert_eq!(likeness("The Batman", "Batman Begins"), Different);
+        assert_eq!(likeness("Alien", "Aliens"), Similar);
+        assert_eq!(likeness("Dune", "Dark"), Different);
+    }
+
     use super::*;
 
     #[test]

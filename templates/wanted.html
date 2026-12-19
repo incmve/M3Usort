@@ -2,6 +2,21 @@
 {% block content %}
 <h1>Wanted</h1>
 {% if !message.is_empty() %}<div class="msg ok">{{ message }}</div>{% endif %}
+{% if let Some(c) = confirm %}
+<div class="card" id="similar" style="border-color:#e8c987">
+  <p style="margin-top:0"><b>'{{ c.term }}'</b> looks like {% if c.similar.len() == 1 %}a title{% else %}titles{% endif %} you already have:</p>
+  <ul style="margin:.2rem 0 .8rem 1.2rem;padding:0">
+    {% for (t, s) in c.similar %}<li><b>{{ t }}</b> <span class="help">· {{ s }}</span></li>{% endfor %}
+  </ul>
+  <form method="post" action="/wanted" class="actions" style="margin:0">
+    <input type="hidden" name="kind" value="{{ c.kind }}">
+    <input type="hidden" name="term" value="{{ c.term }}">
+    <input type="hidden" name="confirm" value="1">
+    <a class="btn secondary" href="/wanted">Cancel</a>
+    <button class="btn" type="submit">Add anyway</button>
+  </form>
+</div>
+{% endif %}
 <form method="post" action="/wanted" class="card filters" style="margin-bottom:1rem">
   <select name="kind"><option value="movie">Movie</option><option value="series">Series</option></select>
   <input type="text" name="term" placeholder="Title to look for, e.g. Dune Part Three" required>
