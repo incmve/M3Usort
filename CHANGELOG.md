@@ -28,6 +28,7 @@
 - New `:alpha` image for trying out features before beta; it shows "alpha" in the footer and reports newer alpha builds
 - README is short now; the details moved to pages in `docs/`
 - `.env.example` has one short line and an example per setting
+- The VOD job log line says when it was started by hand and how many wanted titles were checked
 
 ### 🔒 Security
 

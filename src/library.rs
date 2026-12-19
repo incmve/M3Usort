@@ -43,6 +43,8 @@ pub struct RunLog {
     adopted_movies: usize,
     adopted_series: usize,
     wanted_found: Vec<String>,
+    /// Wanted titles looked for this run.
+    wanted_checked: usize,
     episodes: usize,
     series_updated: usize,
     series_failed: usize,
@@ -61,6 +63,11 @@ impl RunLog {
         }
         if !self.wanted_found.is_empty() {
             parts.push(format!("wanted found: {}", self.wanted_found.join(", ")));
+        } else if self.wanted_checked > 0 {
+            parts.push(format!(
+                "{} wanted checked, none found",
+                self.wanted_checked
+            ));
         }
         if self.episodes > 0 {
             parts.push(format!(
@@ -1079,6 +1086,7 @@ async fn process_wanted(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize
     if pending.is_empty() {
         return Ok(0);
     }
+    log.wanted_checked = pending.len();
     let movies: Vec<(i64, String)> = sqlx::query_as("SELECT stream_id, name FROM movies")
         .fetch_all(&st.db)
         .await?;
@@ -1145,7 +1153,8 @@ async fn process_wanted(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize
 // ------------------------------------------------------------------ the VOD job
 
 /// One VOD run: adopt folders → wanted terms → new episodes → Jellyfin refresh.
-pub async fn run_vod_job(st: &AppState) -> anyhow::Result<String> {
+pub async fn run_vod_job(st: &AppState, manual: bool) -> anyhow::Result<String> {
+    let who = if manual { " (started by hand)" } else { "" };
     if st.vod_running.swap(true, Ordering::SeqCst) {
         anyhow::bail!("the VOD job is already running");
     }
@@ -1183,10 +1192,10 @@ pub async fn run_vod_job(st: &AppState) -> anyhow::Result<String> {
         .execute(&st.db)
         .await?;
     if ok {
-        tracing::info!("VOD job: {written} file(s) written; {msg}");
+        tracing::info!("VOD job{who}: {written} file(s) written; {msg}");
         Ok(format!("{written} file(s) written; {msg}"))
     } else {
-        tracing::error!("VOD job failed: {msg}");
+        tracing::error!("VOD job{who} failed: {msg}");
         crate::notify::problem(st, "vod", &format!("Library run failed: {msg}")).await;
         anyhow::bail!(msg)
     }
@@ -1246,7 +1255,7 @@ pub async fn maybe_run_vod(st: &AppState) -> anyhow::Result<()> {
         .fetch_one(&st.db)
         .await?;
     if last.is_none_or(|t| now_secs() - t >= hours * 3600) {
-        let _ = run_vod_job(st).await;
+        let _ = run_vod_job(st, false).await;
     }
     Ok(())
 }
