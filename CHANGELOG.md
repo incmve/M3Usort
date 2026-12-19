@@ -17,6 +17,10 @@
 
 **Note:** behind a reverse proxy, set `M3USORT_TRUSTED_PROXIES` to the proxy's IP.
 
+### 🐛 Fixes
+
+- A show whose folder was deleted outside M3Usort (Jellyfin, Sonarr, JellyClean, a file manager) now leaves the library instead of being fetched again every run; when many folders are missing at once, M3Usort assumes the share isn't mounted and leaves them alone
+
 ### 🧹 Other changes
 
 - Everything through an untrusted proxy now counts as outside and needs a login (before: guests through the proxy got in without one)

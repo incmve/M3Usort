@@ -47,6 +47,8 @@ pub struct RunLog {
     series_updated: usize,
     series_failed: usize,
     series_switched: usize,
+    /// Shows whose folder was deleted outside M3Usort.
+    series_removed: usize,
     jellyfin: Option<String>,
 }
 
@@ -72,6 +74,12 @@ impl RunLog {
             parts.push(format!(
                 "{} series switched to a working catalog entry",
                 self.series_switched
+            ));
+        }
+        if self.series_removed > 0 {
+            parts.push(format!(
+                "{} series left the library (folder deleted)",
+                self.series_removed
             ));
         }
         if self.series_failed > 0 {
@@ -556,7 +564,38 @@ async fn sync_series(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize> {
     let mut calls = 0;
     let mut alt_index: Option<NameIndex> = None; // built only when needed
     let mut in_library: HashSet<i64> = rows.iter().map(|r| r.0).collect();
+    // A show whose whole folder is gone was deleted outside M3Usort (Jellyfin,
+    // JellyClean, a file manager): it leaves the library instead of coming back.
+    // Unless many are gone at once: then the share is probably not mounted.
+    let missing: Vec<&String> = rows
+        .iter()
+        .filter(|r| !base.join(&r.1).is_dir())
+        .map(|r| &r.1)
+        .collect();
+    let unmounted = !base.is_dir() || (missing.len() > 3 && missing.len() * 2 > rows.len());
+    if unmounted && !missing.is_empty() {
+        tracing::warn!(
+            "series sync: {} of {} series folders are missing in {}; is the share mounted? Skipping them this run",
+            missing.len(),
+            rows.len(),
+            base.display()
+        );
+    }
     for (id, folder, synced, current, episodes) in rows {
+        if !base.join(&folder).is_dir() {
+            if !unmounted {
+                sqlx::query("DELETE FROM library_series WHERE series_id = ?")
+                    .bind(id)
+                    .execute(&st.db)
+                    .await?;
+                in_library.remove(&id);
+                tracing::info!(
+                    "{folder}: folder deleted outside M3Usort, removed from the library"
+                );
+                log.series_removed += 1;
+            }
+            continue;
+        }
         // Gone from the catalog: still try (other entries with the same name may work).
         let gone = current.is_none();
         let current = current.unwrap_or(0);
