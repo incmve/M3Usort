@@ -11,6 +11,18 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+tokio::task_local! {
+    /// Who asked for this, for the log: "admin (192.168.1.5)",
+    /// "guest (192.168.1.20)", "'marcel' via reverse proxy (8.8.4.4)".
+    /// Not set for the scheduled runs.
+    pub static BY: String;
+}
+
+/// " — by guest (192.168.1.20)", or "" when not started by someone.
+pub fn by() -> String {
+    BY.try_with(|b| format!(" — by {b}")).unwrap_or_default()
+}
+
 use serde_json::Value;
 
 use crate::catalog::{self, now_secs};
@@ -263,7 +275,7 @@ pub async fn add_movie(st: &AppState, stream_id: i64, via: &str) -> anyhow::Resu
     }
     record_movie(st, stream_id, &folder, via).await?;
     if !existed {
-        tracing::info!("Added to library: {folder}");
+        tracing::info!("Added to library: {folder}{}", by());
     }
     Ok(if existed && !d.overwrite_movies {
         format!("'{name}' was already there")
@@ -483,8 +495,9 @@ pub async fn add_series(
     .await?;
     if !in_library {
         tracing::info!(
-            "Added to library: {folder} ({} episodes)",
-            episode_files(&eps)
+            "Added to library: {folder} ({} episodes){}",
+            episode_files(&eps),
+            by()
         );
     }
     sqlx::query(

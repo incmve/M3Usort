@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.5.2
+
+### 🧹 Other changes
+
+- The log says who added a movie or show and who added or removed a wanted title: guests by IP, logged-in users by name and IP
+
 ## 3.5.1
 
 ### 🐛 Fixes

@@ -482,12 +482,32 @@ fn add_response(headers: &HeaderMap, r: anyhow::Result<String>) -> Response {
     Redirect::to(&back).into_response()
 }
 
+/// Who is asking, for the log: "admin (ip)", "'name' (ip)",
+/// "'name' via reverse proxy (ip)" or "guest (ip)".
+async fn actor(st: &AppState, headers: &HeaderMap, ip: std::net::IpAddr) -> String {
+    let who = if st.is_admin(headers).await {
+        "admin".to_string()
+    } else {
+        let v = crate::users::viewer();
+        match (v.name.is_empty(), v.proxy) {
+            (true, _) => "guest".to_string(),
+            (false, true) => format!("'{}' via reverse proxy", v.name),
+            (false, false) => format!("'{}'", v.name),
+        }
+    };
+    format!("{who} ({ip})")
+}
+
 async fn add_movie(
     State(st): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Path(id): Path<i64>,
     headers: HeaderMap,
 ) -> Response {
-    let r = library::add_movie(&st, id, "add").await;
+    let by = actor(&st, &headers, addr.ip()).await;
+    let r = library::BY
+        .scope(by, library::add_movie(&st, id, "add"))
+        .await;
     if r.is_ok() {
         let mut log = library::RunLog::default();
         library::refresh_jellyfin(&st, &mut log).await;
@@ -497,10 +517,14 @@ async fn add_movie(
 
 async fn add_series(
     State(st): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Path(id): Path<i64>,
     headers: HeaderMap,
 ) -> Response {
-    let r = library::add_series(&st, id, "add").await;
+    let by = actor(&st, &headers, addr.ip()).await;
+    let r = library::BY
+        .scope(by, library::add_series(&st, id, "add"))
+        .await;
     if matches!(r, Ok((_, n)) if n > 0) {
         let mut log = library::RunLog::default();
         library::refresh_jellyfin(&st, &mut log).await;
@@ -785,6 +809,7 @@ struct WantedForm {
 
 async fn wanted_add(
     State(st): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Form(f): Form<WantedForm>,
 ) -> Response {
@@ -847,7 +872,8 @@ async fn wanted_add(
         {
             Ok(r) if r.rows_affected() == 0 => format!("'{term}' is already on the wanted list."),
             Ok(_) => {
-                tracing::info!("Wanted added: {term} ({kind})");
+                let by = actor(&st, &headers, addr.ip()).await;
+                tracing::info!("Wanted added: {term} ({kind}) — by {by}");
                 format!("'{term}' added. It is searched on the next VOD run.")
             }
             Err(e) => format!("Saving failed: {e}"),
@@ -856,7 +882,12 @@ async fn wanted_add(
     redirect_with_msg("/wanted", &msg)
 }
 
-async fn wanted_delete(State(st): State<AppState>, Path(id): Path<i64>) -> Response {
+async fn wanted_delete(
+    State(st): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Response {
     let term: Option<String> = sqlx::query_scalar("SELECT term FROM wanted WHERE id = ?")
         .bind(id)
         .fetch_optional(&st.db)
@@ -868,7 +899,8 @@ async fn wanted_delete(State(st): State<AppState>, Path(id): Path<i64>) -> Respo
         .execute(&st.db)
         .await;
     if let Some(t) = term {
-        tracing::info!("Wanted removed: {t}");
+        let by = actor(&st, &headers, addr.ip()).await;
+        tracing::info!("Wanted removed: {t} — by {by}");
     }
     redirect_with_msg("/wanted", "Removed from the wanted list.")
 }
