@@ -363,6 +363,24 @@ pub struct Hit {
 }
 
 impl Hit {
+    /// The plot cut to about two lines (the wanted list's choice box).
+    pub fn short(&self) -> String {
+        if self.overview.chars().count() > 160 {
+            self.overview.chars().take(157).collect::<String>() + "…"
+        } else {
+            self.overview.clone()
+        }
+    }
+
+    /// The title's page on themoviedb.org.
+    pub fn tmdb_url(&self, is_movie: bool) -> String {
+        format!(
+            "https://www.themoviedb.org/{}/{}",
+            if is_movie { "movie" } else { "tv" },
+            self.tmdb_id
+        )
+    }
+
     /// What goes on the wanted list: "Dune: Part Three (2026)".
     pub fn term(&self) -> String {
         if self.year.is_empty() {
@@ -399,10 +417,7 @@ pub fn parse_hits(v: &Value, is_movie: bool, max: usize) -> Vec<Hit> {
                         .filter(|p| !p.is_empty())
                         .map(|p| format!("https://image.tmdb.org/t/p/w185{p}"))
                         .unwrap_or_default();
-                    let mut overview = text(r, "overview");
-                    if overview.chars().count() > 160 {
-                        overview = overview.chars().take(157).collect::<String>() + "…";
-                    }
+                    let overview = text(r, "overview");
                     Some(Hit {
                         tmdb_id: id.to_string(),
                         year: release.get(..4).unwrap_or("").to_string(),

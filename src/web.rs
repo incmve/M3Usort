@@ -1090,7 +1090,7 @@ async fn discover_page(
         .ok()
         .flatten();
         let (state, item_id) = if in_lib.is_some() {
-            ("library", 0)
+            ("library", at_provider.unwrap_or(0))
         } else if let Some(id) = at_provider {
             ("provider", id)
         } else if wanted.is_some() {

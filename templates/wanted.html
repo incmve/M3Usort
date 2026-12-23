@@ -15,7 +15,7 @@
     <input type="hidden" name="release" value="{{ h.release }}">
     <div class="pp">{% if h.poster.is_empty() %}<span>?</span>{% else %}<img src="{{ h.poster }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}</div>
     <div class="pt"><b>{{ h.title }}</b>{% if !h.year.is_empty() %} <span class="help">({{ h.year }})</span>{% endif %}
-      {% if !h.overview.is_empty() %}<div class="help">{{ h.overview }}</div>{% endif %}</div>
+      {% if !h.overview.is_empty() %}<div class="help">{{ h.short() }}</div>{% endif %}</div>
     <button class="btn secondary" type="submit">This one</button>
   </form>
   {% endfor %}
