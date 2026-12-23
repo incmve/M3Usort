@@ -32,6 +32,7 @@ All settings for the container are in [.env.example](.env.example), one line eac
 | [Commands](docs/COMMANDS.md) | `reset-admin`, `reset-ip`, `reset-mfa`, `restore`, … |
 | [Key management](docs/KEY-MANAGEMENT.md) | `M3USORT_KEY`, rotating it, restoring with another key |
 | [Notifications](docs/NOTIFICATIONS.md) | Telegram, Home Assistant |
+| [TMDB features](docs/TMDB.md) | Wanted list search, Discover page, watchlist import |
 | [Gluetun card](docs/GLUETUN.md) | VPN status on the dashboard |
 | [Updates and images](docs/UPDATES.md) | `latest`, `beta`, `alpha`, the update check |
 | [Changelog](CHANGELOG.md) | What changed per version |

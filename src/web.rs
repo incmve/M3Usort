@@ -209,6 +209,8 @@ pub fn app_router(state: AppState) -> Router {
         .route("/users", get(crate::users::users_page))
         .route("/users/new", post(crate::users::user_new))
         .route("/users/mode", post(crate::users::mode_save))
+        .route("/tmdb/connect", post(tmdb_connect))
+        .route("/tmdb/disconnect", post(tmdb_disconnect))
         .route("/users/guests", post(crate::users::guest_rights_save))
         .route(
             "/users/admin-code",
@@ -277,6 +279,7 @@ pub fn app_router(state: AppState) -> Router {
         .route("/library/series/{id}", post(add_series))
         .route("/wanted", get(wanted_page).post(wanted_add))
         .route("/discover", get(discover_page))
+        .route("/tmdb/callback", get(tmdb_callback))
         .route("/wanted/{id}/delete", post(wanted_delete))
         .route("/movies/{id}", get(movie_detail))
         .route("/series/{id}", get(series_detail))
@@ -1115,6 +1118,68 @@ async fn discover_page(
         pages,
         here,
     })
+}
+
+/// Admin → Settings → TMDB → "Connect TMDB account": off to TMDB to approve.
+async fn tmdb_connect(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .filter(|h| !h.is_empty() && !h.contains('/'))
+        .unwrap_or("localhost");
+    let scheme = if crate::access::is_https(&headers) {
+        "https"
+    } else {
+        "http"
+    };
+    let back = format!("{scheme}://{host}/tmdb/callback");
+    match crate::tmdbfeat::connect_url(&st, &back).await {
+        Ok(url) => Redirect::to(&url).into_response(),
+        Err(e) => redirect_with_msg("/admin/settings/5", &format!("Connecting failed: {e}")),
+    }
+}
+
+async fn tmdb_disconnect(State(st): State<AppState>) -> Response {
+    crate::tmdbfeat::disconnect(&st).await;
+    Redirect::to("/admin/settings/5").into_response()
+}
+
+#[derive(Deserialize)]
+struct TmdbCallback {
+    #[serde(default)]
+    request_token: String,
+    #[serde(default)]
+    approved: String,
+    #[serde(default)]
+    denied: String,
+}
+
+/// TMDB sends the browser back here after approving (or denying).
+async fn tmdb_callback(State(st): State<AppState>, Query(q): Query<TmdbCallback>) -> Response {
+    let text = if q.denied == "true" || q.approved != "true" || q.request_token.is_empty() {
+        "Not connected: the request was not approved on TMDB.".to_string()
+    } else {
+        match crate::tmdbfeat::finish_connect(&st, &q.request_token).await {
+            Ok(name) => format!("Connected to TMDB as {name}."),
+            Err(e) => format!("Not connected: {e}"),
+        }
+    };
+    // A plain page with a link: the admin cookie isn't sent on this cross-site
+    // return, but it is when the user clicks on.
+    let body = format!(
+        "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\"><title>TMDB</title>\
+         <body style=\"font-family:system-ui;background:#16181d;color:#ddd;padding:2rem\"><p>{}</p>\
+         <p><a style=\"color:#7cc4ff\" href=\"/admin/settings/5\">Back to Settings → TMDB</a></p>",
+        html_escape(&text)
+    );
+    axum::response::Html(body).into_response()
+}
+
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 async fn wanted_delete(

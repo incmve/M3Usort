@@ -67,6 +67,8 @@ pub struct RunLog {
     movies_repaired: Vec<String>,
     /// Movies gone at the provider without a replacement (all, not just new ones).
     movies_gone: usize,
+    /// New wanted titles from the TMDB watchlist.
+    watchlist_added: usize,
     jellyfin: Option<String>,
 }
 
@@ -97,6 +99,12 @@ impl RunLog {
             parts.push(format!(
                 "{} series switched to a working catalog entry",
                 self.series_switched
+            ));
+        }
+        if self.watchlist_added > 0 {
+            parts.push(format!(
+                "{} new from the TMDB watchlist",
+                self.watchlist_added
             ));
         }
         if !self.movies_repaired.is_empty() {
@@ -1394,6 +1402,10 @@ pub async fn run_vod_job(st: &AppState, manual: bool) -> anyhow::Result<String> 
     let result = async {
         let mut written = adopt_folders(st, &mut log).await?;
         written += repair_movies(st, &mut log).await?;
+        match crate::tmdbfeat::sync_watchlist(st).await {
+            Ok(n) => log.watchlist_added = n,
+            Err(e) => tracing::warn!("TMDB watchlist: {e}"),
+        }
         written += process_wanted(st, &mut log).await?;
         written += sync_series(st, &mut log).await?;
         if written > 0 {

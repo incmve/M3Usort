@@ -50,6 +50,8 @@ pub const SECRET_PROVIDER_PASSWORD: &str = "provider_password";
 pub const LEGACY_SECRET_PROVIDER_URL: &str = "provider_url";
 pub const SECRET_JELLYFIN_API_KEY: &str = "jellyfin_api_key";
 pub const SECRET_TMDB_API_KEY: &str = "tmdb_api_key";
+/// TMDB account session (watchlist import), made by "Connect TMDB account".
+pub const SECRET_TMDB_SESSION: &str = "tmdb_session";
 pub const SECRET_SMB_PASSWORD: &str = "smb_password";
 pub const SECRET_GLUETUN_API_KEY: &str = "gluetun_api_key";
 pub const SECRET_TELEGRAM_TOKEN: &str = "telegram_token";

@@ -4,6 +4,9 @@
 //!   entry keeps its TMDB id, so matching the catalog is exact).
 //! - a Discover page: trending / popular / coming soon from TMDB, checked
 //!   against the catalog, the library and the wanted list.
+//! - importing the user's TMDB watchlist into the wanted list. That needs the
+//!   user's one-time approval on themoviedb.org ("Connect TMDB account"), which
+//!   gives a session id; M3Usort only reads the watchlist.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -15,9 +18,24 @@ use crate::web::AppState;
 
 pub const WANTED_SEARCH: &str = "tmdb_wanted_search";
 pub const DISCOVER: &str = "tmdb_discover";
+pub const WATCHLIST: &str = "tmdb_watchlist";
+const ACCOUNT_ID: &str = "tmdb_account_id";
+const ACCOUNT_NAME: &str = "tmdb_account_name";
 
 static WANTED_SEARCH_ON: AtomicBool = AtomicBool::new(false);
 static DISCOVER_ON: AtomicBool = AtomicBool::new(false);
+static WATCHLIST_ON: AtomicBool = AtomicBool::new(false);
+static ACCOUNT: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+/// Import the watchlist (setting on, a key and a connected account).
+pub fn watchlist() -> bool {
+    WATCHLIST_ON.load(Ordering::Relaxed)
+}
+
+/// The connected TMDB account's name, if any.
+pub fn account_name() -> Option<String> {
+    ACCOUNT.read().ok().and_then(|a| a.clone())
+}
 
 /// The Discover page is on (setting on and a key stored).
 pub fn discover() -> bool {
@@ -49,6 +67,262 @@ pub async fn reload_st(st: &AppState) {
         .flatten()
         .is_some_and(|k| !k.is_empty());
     reload(&st.db, has_key).await;
+    let session = s::get_secret(&st.db, &st.key, s::SECRET_TMDB_SESSION)
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|k| !k.is_empty());
+    let name = if session {
+        s::get(&st.db, ACCOUNT_NAME).await.ok().flatten()
+    } else {
+        None
+    };
+    let wanted = s::get(&st.db, WATCHLIST).await.ok().flatten().as_deref() == Some("1");
+    WATCHLIST_ON.store(has_key && session && wanted, Ordering::Relaxed);
+    if let Ok(mut a) = ACCOUNT.write() {
+        *a = name;
+    }
+}
+
+async fn key(st: &AppState) -> Result<String, String> {
+    s::get_secret(&st.db, &st.key, s::SECRET_TMDB_API_KEY)
+        .await
+        .map_err(|e| e.to_string())?
+        .filter(|k| !k.is_empty())
+        .ok_or_else(|| "no TMDB key".to_string())
+}
+
+/// Step 1 of "Connect TMDB account": a request token, and the TMDB page where
+/// the user approves it; TMDB then sends the browser back to `back`.
+pub async fn connect_url(st: &AppState, back: &str) -> Result<String, String> {
+    let key = key(st).await?;
+    let v = crate::tmdb::get_json(
+        &st.http,
+        &crate::integrations::tmdb_base(),
+        &key,
+        "authentication/token/new",
+        &[],
+    )
+    .await?;
+    let token = v
+        .get("request_token")
+        .and_then(Value::as_str)
+        .ok_or("TMDB gave no request token")?;
+    if let Ok(mut p) = PENDING.lock() {
+        *p = Some((token.to_string(), crate::catalog::now_secs()));
+    }
+    let mut url = reqwest::Url::parse(&format!("https://www.themoviedb.org/authenticate/{token}"))
+        .map_err(|e| e.to_string())?;
+    url.query_pairs_mut().append_pair("redirect_to", back);
+    Ok(url.to_string())
+}
+
+/// The request token the admin asked for (TMDB sends the browser back from
+/// another site, so the admin cookie, SameSite=Strict, isn't sent: only this
+/// token, valid an hour and once, proves the round trip started here).
+static PENDING: std::sync::Mutex<Option<(String, i64)>> = std::sync::Mutex::new(None);
+
+/// Step 2: the approved request token becomes a session; store it with the
+/// account's id and name.
+pub async fn finish_connect(st: &AppState, request_token: &str) -> Result<String, String> {
+    let ok = PENDING.lock().ok().is_some_and(|mut p| {
+        let hit = p
+            .as_ref()
+            .is_some_and(|(t, at)| t == request_token && crate::catalog::now_secs() - at < 3600);
+        if hit {
+            *p = None;
+        }
+        hit
+    });
+    if !ok {
+        return Err(
+            "this link is unknown or expired; start again from Admin → Settings → TMDB".into(),
+        );
+    }
+    let key = key(st).await?;
+    let base = crate::integrations::tmdb_base();
+    let v = crate::tmdb::send_json(
+        &st.http,
+        &base,
+        &key,
+        reqwest::Method::POST,
+        "authentication/session/new",
+        &[],
+        &serde_json::json!({ "request_token": request_token }),
+    )
+    .await?;
+    let session = v
+        .get("session_id")
+        .and_then(Value::as_str)
+        .ok_or("TMDB gave no session (was the request approved?)")?
+        .to_string();
+    let acc = crate::tmdb::get_json(
+        &st.http,
+        &base,
+        &key,
+        "account",
+        &[("session_id", &session)],
+    )
+    .await?;
+    let id = acc
+        .get("id")
+        .and_then(Value::as_i64)
+        .ok_or("TMDB gave no account id")?;
+    let name = acc
+        .get("username")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    s::set_secret(&st.db, &st.key, s::SECRET_TMDB_SESSION, &session)
+        .await
+        .map_err(|e| e.to_string())?;
+    s::set(&st.db, ACCOUNT_ID, &id.to_string())
+        .await
+        .map_err(|e| e.to_string())?;
+    s::set(&st.db, ACCOUNT_NAME, &name)
+        .await
+        .map_err(|e| e.to_string())?;
+    reload_st(st).await;
+    tracing::info!("TMDB account connected: {name}");
+    Ok(name)
+}
+
+/// Forget the session here and at TMDB.
+pub async fn disconnect(st: &AppState) {
+    if let (Ok(key), Ok(Some(session))) = (
+        key(st).await,
+        s::get_secret(&st.db, &st.key, s::SECRET_TMDB_SESSION).await,
+    ) {
+        let _ = crate::tmdb::send_json(
+            &st.http,
+            &crate::integrations::tmdb_base(),
+            &key,
+            reqwest::Method::DELETE,
+            "authentication/session",
+            &[],
+            &serde_json::json!({ "session_id": session }),
+        )
+        .await;
+    }
+    let _ = s::delete_secret(&st.db, s::SECRET_TMDB_SESSION).await;
+    let _ = sqlx::query("DELETE FROM settings WHERE name IN (?, ?)")
+        .bind(ACCOUNT_ID)
+        .bind(ACCOUNT_NAME)
+        .execute(&st.db)
+        .await;
+    reload_st(st).await;
+    tracing::info!("TMDB account disconnected");
+}
+
+/// Put new watchlist titles on the wanted list (each VOD run). A title is
+/// imported once: removing it from the wanted list keeps it off.
+pub async fn sync_watchlist(st: &AppState) -> Result<usize, String> {
+    if !watchlist() {
+        return Ok(0);
+    }
+    let key = key(st).await?;
+    let base = crate::integrations::tmdb_base();
+    let session = s::get_secret(&st.db, &st.key, s::SECRET_TMDB_SESSION)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("no TMDB session")?;
+    let account = s::get(&st.db, ACCOUNT_ID)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("no TMDB account")?;
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS tmdb_watchlist_seen (
+            kind TEXT NOT NULL, tmdb_id TEXT NOT NULL, seen_at INTEGER NOT NULL,
+            PRIMARY KEY (kind, tmdb_id))",
+    )
+    .execute(&st.db)
+    .await
+    .map_err(|e| e.to_string())?;
+    let mut added = 0;
+    for (kind, media) in [("movie", "movies"), ("series", "tv")] {
+        let is_movie = kind == "movie";
+        let mut hits = Vec::new();
+        for page in 1..=20u32 {
+            let p = page.to_string();
+            let v = crate::tmdb::get_json(
+                &st.http,
+                &base,
+                &key,
+                &format!("account/{account}/watchlist/{media}"),
+                &[
+                    ("session_id", &session),
+                    ("page", &p),
+                    ("language", "en-US"),
+                ],
+            )
+            .await?;
+            if v.is_null() {
+                return Err(
+                    "TMDB doesn't know this account or session any more; connect again".into(),
+                );
+            }
+            hits.extend(parse_hits(&v, is_movie, 100));
+            let pages = v.get("total_pages").and_then(Value::as_u64).unwrap_or(1);
+            if u64::from(page) >= pages {
+                break;
+            }
+        }
+        for h in hits {
+            let seen = sqlx::query(
+                "INSERT INTO tmdb_watchlist_seen (kind, tmdb_id, seen_at) VALUES (?, ?, ?)
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(kind)
+            .bind(&h.tmdb_id)
+            .bind(crate::catalog::now_secs())
+            .execute(&st.db)
+            .await
+            .map_err(|e| e.to_string())?;
+            if seen.rows_affected() == 0 {
+                continue; // imported before (maybe removed since: leave it off)
+            }
+            // Already wanted, found, or in the library: nothing to do.
+            let lib_sql = if is_movie {
+                "SELECT 1 FROM library_movies lm JOIN movies m USING (stream_id) WHERE m.tmdb_id = ? LIMIT 1"
+            } else {
+                "SELECT 1 FROM library_series ls JOIN series x USING (series_id) WHERE x.tmdb_id = ? LIMIT 1"
+            };
+            let have: Option<i64> = sqlx::query_scalar(lib_sql)
+                .bind(&h.tmdb_id)
+                .fetch_optional(&st.db)
+                .await
+                .map_err(|e| e.to_string())?;
+            let wanted: Option<i64> =
+                sqlx::query_scalar("SELECT 1 FROM wanted WHERE kind = ? AND tmdb_id = ? LIMIT 1")
+                    .bind(kind)
+                    .bind(&h.tmdb_id)
+                    .fetch_optional(&st.db)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            if have.is_some() || wanted.is_some() {
+                continue;
+            }
+            let term = h.term();
+            let r = sqlx::query(
+                "INSERT INTO wanted (kind, term, created_at, tmdb_id, poster, release)
+                 VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+            )
+            .bind(kind)
+            .bind(&term)
+            .bind(crate::catalog::now_secs())
+            .bind(&h.tmdb_id)
+            .bind(Some(&h.poster).filter(|p| !p.is_empty()))
+            .bind(Some(&h.release).filter(|p| !p.is_empty()))
+            .execute(&st.db)
+            .await
+            .map_err(|e| e.to_string())?;
+            if r.rows_affected() > 0 {
+                tracing::info!("Wanted added: {term} ({kind}) — from the TMDB watchlist");
+                added += 1;
+            }
+        }
+    }
+    Ok(added)
 }
 
 /// Columns the wanted list needs for TMDB (added at startup; older images just

@@ -43,4 +43,16 @@
     </span>
   </div>
 </form>
+{% if let Some(acc) = tmdb_account %}
+<div class="card" id="tmdbacc">
+  <h2 style="margin-top:0">TMDB account</h2>
+  {% if acc.is_empty() %}
+  <p class="help">Needed only for importing your watchlist. You approve on themoviedb.org once; M3Usort only reads your watchlist.</p>
+  <form method="post" action="/admin/tmdb/connect" style="margin:0"><button class="btn secondary" type="submit">Connect TMDB account</button></form>
+  {% else %}
+  <p>Connected as <b>{{ acc }}</b>.</p>
+  <form method="post" action="/admin/tmdb/disconnect" style="margin:0"><button class="btn secondary" type="submit">Disconnect</button></form>
+  {% endif %}
+</div>
+{% endif %}
 {% endblock %}

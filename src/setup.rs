@@ -50,6 +50,7 @@ pub struct Draft {
     tmdb_result: String,
     tmdb_wanted_search: bool,
     tmdb_discover: bool,
+    tmdb_watchlist: bool,
     playlist_output: String,
     playlist_refresh_hours: String,
     custom_group_title: String,
@@ -103,6 +104,7 @@ impl Default for Draft {
             tmdb_result: String::new(),
             tmdb_wanted_search: false,
             tmdb_discover: false,
+            tmdb_watchlist: false,
             playlist_output: "sorted.m3u".into(),
             playlist_refresh_hours: "4".into(),
             custom_group_title: "Custom".into(),
@@ -188,6 +190,7 @@ impl Draft {
             tmdb_result: String::new(),
             tmdb_wanted_search: flag(crate::tmdbfeat::WANTED_SEARCH),
             tmdb_discover: flag(crate::tmdbfeat::DISCOVER),
+            tmdb_watchlist: flag(crate::tmdbfeat::WATCHLIST),
             playlist_output: txt(s::PLAYLIST_OUTPUT, &d.playlist_output),
             playlist_refresh_hours: txt(s::PLAYLIST_REFRESH_HOURS, &d.playlist_refresh_hours),
             custom_group_title: txt(s::CUSTOM_GROUP_TITLE, &d.custom_group_title),
@@ -490,6 +493,12 @@ fn fields(step: u8, d: &Draft, in_wizard: bool) -> Vec<Field> {
             Field::checkbox("tmdb_remove", "Remove the TMDB key", "", false),
             tmdb_wanted_field(d),
             tmdb_discover_field(d),
+            Field::checkbox(
+                "tmdb_watchlist",
+                "Import my TMDB watchlist into the wanted list",
+                "Each VOD run adds new titles from your watchlist (once: remove one from the wanted list and it stays off). Connect your TMDB account below.",
+                d.tmdb_watchlist,
+            ),
         ],
         5 => vec![
             Field::password(
@@ -724,9 +733,11 @@ pub async fn apply_step(
             }
             d.tmdb_wanted_search = on("tmdb_wanted_search");
             d.tmdb_discover = on("tmdb_discover");
+            d.tmdb_watchlist = on("tmdb_watchlist");
             if d.tmdb_api_key.is_empty() {
                 d.tmdb_wanted_search = false;
                 d.tmdb_discover = false;
+                d.tmdb_watchlist = false;
                 d.tmdb_result = "Not used".into();
                 return Ok(());
             }
@@ -891,6 +902,7 @@ pub async fn save_draft(
         (s::TMDB_ENRICH_ENABLED, b(d.tmdb_enrich_enabled)),
         (crate::tmdbfeat::WANTED_SEARCH, b(d.tmdb_wanted_search)),
         (crate::tmdbfeat::DISCOVER, b(d.tmdb_discover)),
+        (crate::tmdbfeat::WATCHLIST, b(d.tmdb_watchlist)),
         (s::TMDB_ENRICH_TIME, d.tmdb_enrich_time.clone()),
         (s::CAST_ENRICH_ENABLED, b(d.cast_enrich_enabled)),
         (s::CAST_ENRICH_TIME, d.cast_enrich_time.clone()),
@@ -1053,6 +1065,8 @@ pub struct StepTpl {
     pub submit_label: &'static str,
     /// "Skip to finish" link (wizard, after the required steps).
     pub finish_link: bool,
+    /// Settings → TMDB with a key: Some(account name, "" when not connected).
+    pub tmdb_account: Option<String>,
 }
 
 #[derive(Template)]
@@ -1099,6 +1113,7 @@ fn step_page(step: u8, d: &Draft, error: String) -> Response {
             _ => "Next →",
         },
         finish_link: step > REQUIRED_STEPS && d.done >= REQUIRED_STEPS,
+        tmdb_account: None,
     })
 }
 
@@ -1125,6 +1140,8 @@ fn section_page(step: u8, d: &Draft, error: String, success: String) -> Response
             _ => "Save",
         },
         finish_link: false,
+        tmdb_account: (step == 5 && !d.tmdb_api_key.is_empty())
+            .then(|| crate::tmdbfeat::account_name().unwrap_or_default()),
     })
 }
 

@@ -105,6 +105,55 @@ async fn get(
     Err("TMDB rate limit".into())
 }
 
+/// POST or DELETE under /3 with a JSON body (the account login: request
+/// token → session). Ok(answer) only for a 2xx.
+pub async fn send_json(
+    client: &Client,
+    base: &str,
+    key: &str,
+    method: reqwest::Method,
+    path: &str,
+    params: &[(&str, &str)],
+    body: &Value,
+) -> Result<Value, String> {
+    let mut url = Url::parse(&format!("{base}/3/{path}")).map_err(|e| e.to_string())?;
+    {
+        let mut q = url.query_pairs_mut();
+        for (k, v) in params {
+            q.append_pair(k, v);
+        }
+        if !key.starts_with("eyJ") {
+            q.append_pair("api_key", key);
+        }
+    }
+    wait_for_slot().await;
+    let mut req = client
+        .request(method, url)
+        .timeout(Duration::from_secs(10))
+        .json(body);
+    if key.starts_with("eyJ") {
+        req = req.bearer_auth(key);
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("cannot reach TMDB: {e}"))?;
+    let status = resp.status();
+    let v: Value = resp.json().await.unwrap_or(Value::Null);
+    if status.is_success() {
+        Ok(v)
+    } else {
+        let msg = v
+            .get("status_message")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        Err(format!("TMDB answered HTTP {status} {msg}")
+            .trim()
+            .to_string())
+    }
+}
+
 /// Any GET under /3 (lists for the Discover page).
 pub async fn get_json(
     client: &Client,
