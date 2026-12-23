@@ -12,6 +12,6 @@ All under **Admin → Settings → TMDB**, off by default, and only with a TMDB 
 
 ## Connecting your TMDB account
 
-Only needed for the watchlist. **Connect TMDB account** sends you to themoviedb.org to approve, then back to M3Usort. M3Usort keeps the session (encrypted, like your other secrets) and only reads your watchlist. **Disconnect** ends the session at TMDB too.
+Only needed for the watchlist. While the watchlist box is ticked and no account is connected, the **Connect TMDB account** button is red. It sends you to themoviedb.org to approve, then back to M3Usort, and switches the import on. M3Usort keeps the session (encrypted, like your other secrets) and only reads your watchlist. **Disconnect** ends the session at TMDB too.
 
 The way back must reach M3Usort at the address you used to click *Connect* (for example your zoraxy address from outside).
