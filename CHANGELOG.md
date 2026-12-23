@@ -1,10 +1,12 @@
 # Changelog
 
-## 3.5.2
+## 3.5.3
 
 ### 🐛 Fixes
 
 - Movies the provider re-adds under a new id keep playing: M3Usort finds the same film again (TMDB id, or title and year) and fixes the .strm; movies without a replacement are reported once in the log
+
+## 3.5.2
 
 ### 🧹 Other changes
 
