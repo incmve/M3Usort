@@ -567,6 +567,8 @@ type WantedDbRow = (
     Option<i64>,
     Option<i64>,
     Option<String>,
+    Option<String>,
+    Option<String>,
 );
 
 #[derive(Clone)]
@@ -579,6 +581,10 @@ pub struct WantedRow {
     /// A VOD run looked for it at least once.
     pub checked: bool,
     pub note: String,
+    /// TMDB poster (small) when picked from TMDB.
+    pub poster: String,
+    /// "comes out 2026-12-18" or "".
+    pub coming: String,
 }
 
 /// (series_id, in_catalog, folder, episodes, last_sync, last_error)
@@ -726,6 +732,9 @@ struct WantedTpl {
     found: Vec<WantedRow>,
     /// A new term looks like one already on the list: ask first.
     confirm: Option<WantedConfirm>,
+    pick: Option<WantedPick>,
+    /// Searching TMDB is on (the input says so).
+    tmdb_search: bool,
 }
 
 pub struct WantedConfirm {
@@ -733,6 +742,17 @@ pub struct WantedConfirm {
     term: String,
     /// (term on the list, "on the wanted list" / "found on 12-12-2026")
     similar: Vec<(String, String)>,
+    /// Carried along when the title was picked from TMDB.
+    tmdb: String,
+    poster: String,
+    release: String,
+}
+
+/// "Which one do you mean?" after a TMDB search.
+pub struct WantedPick {
+    kind: String,
+    term: String,
+    hits: Vec<crate::tmdbfeat::Hit>,
 }
 
 /// Wanted list: for guests too (the Library page is admin-only).
@@ -750,8 +770,18 @@ async fn wanted_render(
     message: String,
     confirm: Option<WantedConfirm>,
 ) -> Response {
+    wanted_render_with(st, headers, message, confirm, None).await
+}
+
+async fn wanted_render_with(
+    st: &AppState,
+    headers: &HeaderMap,
+    message: String,
+    confirm: Option<WantedConfirm>,
+    pick: Option<WantedPick>,
+) -> Response {
     let rows: Vec<WantedDbRow> = match sqlx::query_as(
-        "SELECT id, kind, term, created_at, last_check, found_at, found_names FROM wanted ORDER BY id DESC LIMIT 300",
+        "SELECT id, kind, term, created_at, last_check, found_at, found_names, poster, release FROM wanted ORDER BY id DESC LIMIT 300",
     )
     .fetch_all(&st.db)
     .await
@@ -767,7 +797,7 @@ async fn wanted_render(
     };
     let date = crate::localtime::date;
     let (mut movies, mut series, mut found) = (Vec::new(), Vec::new(), Vec::new());
-    for (id, kind, term, created, check, found_at, names) in rows {
+    for (id, kind, term, created, check, found_at, names, poster, release) in rows {
         let row = WantedRow {
             id,
             kind,
@@ -776,6 +806,8 @@ async fn wanted_render(
             checked: check.is_some(),
             last_check: check.map(catalog::ago).unwrap_or_else(|| "not yet".into()),
             note: names.unwrap_or_default(),
+            poster: poster.unwrap_or_default(),
+            coming: crate::tmdbfeat::coming(release.as_deref().unwrap_or("")),
         };
         if let Some(f) = found_at {
             found.push(WantedRow {
@@ -795,6 +827,8 @@ async fn wanted_render(
         wanted_series: series,
         found,
         confirm,
+        pick,
+        tmdb_search: crate::tmdbfeat::wanted_search(),
     })
 }
 
@@ -805,6 +839,16 @@ struct WantedForm {
     /// "Add anyway" after the similar-titles question.
     #[serde(default)]
     confirm: String,
+    /// Picked from the TMDB search.
+    #[serde(default)]
+    tmdb: String,
+    #[serde(default)]
+    poster: String,
+    #[serde(default)]
+    release: String,
+    /// "Add my text as it is" (skip the TMDB search).
+    #[serde(default)]
+    text: String,
 }
 
 async fn wanted_add(
@@ -820,27 +864,75 @@ async fn wanted_add(
         "movie"
     };
     let long_enough = term.chars().filter(|c| c.is_alphanumeric()).count() >= 2;
+    let tmdb: String = f
+        .tmdb
+        .trim()
+        .chars()
+        .filter(char::is_ascii_digit)
+        .take(12)
+        .collect();
+    // TMDB images only; anything else is dropped.
+    let poster = Some(f.poster.trim())
+        .filter(|p| p.starts_with("https://image.tmdb.org/") && p.len() < 200)
+        .unwrap_or("")
+        .to_string();
+    let release: String = f.release.trim().chars().take(10).collect();
+    // Search TMDB first: pick the right title.
+    if long_enough
+        && crate::tmdbfeat::wanted_search()
+        && tmdb.is_empty()
+        && f.text != "1"
+        && f.confirm != "1"
+    {
+        match crate::tmdbfeat::search(&st, kind == "movie", &term).await {
+            Ok(hits) if !hits.is_empty() => {
+                return wanted_render_with(
+                    &st,
+                    &headers,
+                    String::new(),
+                    None,
+                    Some(WantedPick {
+                        kind: kind.to_string(),
+                        term,
+                        hits,
+                    }),
+                )
+                .await;
+            }
+            Ok(_) => {}
+            Err(e) => tracing::warn!("TMDB search for the wanted list failed: {e}"),
+        }
+    }
     if long_enough {
-        let rows: Vec<(String, Option<i64>)> =
-            sqlx::query_as("SELECT term, found_at FROM wanted WHERE kind = ? ORDER BY id DESC")
-                .bind(kind)
-                .fetch_all(&st.db)
-                .await
-                .unwrap_or_default();
+        let rows: Vec<(String, Option<i64>, Option<String>)> = sqlx::query_as(
+            "SELECT term, found_at, tmdb_id FROM wanted WHERE kind = ? ORDER BY id DESC",
+        )
+        .bind(kind)
+        .fetch_all(&st.db)
+        .await
+        .unwrap_or_default();
         use crate::library::{Likeness, likeness};
+        // Same TMDB title still being searched for: nothing to ask.
+        if !tmdb.is_empty()
+            && let Some((t, _, _)) = rows
+                .iter()
+                .find(|(_, f, id)| f.is_none() && id.as_deref() == Some(tmdb.as_str()))
+        {
+            return redirect_with_msg("/wanted", &format!("'{t}' is already on the wanted list."));
+        }
         // The same title still being searched for: nothing to ask.
-        if let Some((t, _)) = rows
+        if let Some((t, _, _)) = rows
             .iter()
-            .find(|(t, f)| f.is_none() && likeness(&term, t) == Likeness::Same)
+            .find(|(t, f, _)| f.is_none() && likeness(&term, t) == Likeness::Same)
         {
             return redirect_with_msg("/wanted", &format!("'{t}' is already on the wanted list."));
         }
         if f.confirm != "1" {
             let similar: Vec<(String, String)> = rows
                 .iter()
-                .filter(|(t, _)| likeness(&term, t) != Likeness::Different)
+                .filter(|(t, _, _)| likeness(&term, t) != Likeness::Different)
                 .take(10)
-                .map(|(t, found)| {
+                .map(|(t, found, _)| {
                     let state = match found {
                         Some(at) => format!("found on {}", crate::localtime::date(*at)),
                         None => "on the wanted list".to_string(),
@@ -853,6 +945,9 @@ async fn wanted_add(
                     kind: kind.to_string(),
                     term,
                     similar,
+                    tmdb,
+                    poster,
+                    release,
                 };
                 return wanted_render(&st, &headers, String::new(), Some(confirm)).await;
             }
@@ -862,11 +957,15 @@ async fn wanted_add(
         "Type at least 2 letters or digits.".to_string()
     } else {
         match sqlx::query(
-            "INSERT INTO wanted (kind, term, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+            "INSERT INTO wanted (kind, term, created_at, tmdb_id, poster, release)
+             VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
         )
         .bind(kind)
         .bind(&term)
         .bind(catalog::now_secs())
+        .bind(Some(&tmdb).filter(|t| !t.is_empty()))
+        .bind(Some(&poster).filter(|t| !t.is_empty()))
+        .bind(Some(&release).filter(|t| !t.is_empty()))
         .execute(&st.db)
         .await
         {

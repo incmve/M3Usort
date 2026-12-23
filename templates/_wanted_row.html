@@ -1,3 +1,3 @@
-<tr><td><span class="kb k-{{ w.kind }}">{% if w.kind == "movie" %}Movie{% else %}Series{% endif %}</span><span class="wt">{{ w.term }}</span></td>
+<tr><td><span class="kb k-{{ w.kind }}">{% if w.kind == "movie" %}Movie{% else %}Series{% endif %}</span>{% if !w.poster.is_empty() %}<img class="wp" src="{{ w.poster }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}<span class="wt">{{ w.term }}</span>{% if !w.coming.is_empty() %} <span class="help">· {{ w.coming }}</span>{% endif %}</td>
   <td class="wm">added {{ w.created }} · {% if w.checked %}<span class="s-miss">not found yet (checked {{ w.last_check }})</span>{% else %}<span class="s-new">not checked yet</span>{% endif %}{% if !w.note.is_empty() %}<div>{{ w.note }}</div>{% endif %}</td>
   <td class="act"><form method="post" action="/wanted/{{ w.id }}/delete" style="margin:0"><button class="btn secondary" type="submit">Remove</button></form></td></tr>

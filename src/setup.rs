@@ -48,6 +48,7 @@ pub struct Draft {
     jellyfin_result: String,
     tmdb_api_key: String,
     tmdb_result: String,
+    tmdb_wanted_search: bool,
     playlist_output: String,
     playlist_refresh_hours: String,
     custom_group_title: String,
@@ -99,6 +100,7 @@ impl Default for Draft {
             jellyfin_result: String::new(),
             tmdb_api_key: String::new(),
             tmdb_result: String::new(),
+            tmdb_wanted_search: false,
             playlist_output: "sorted.m3u".into(),
             playlist_refresh_hours: "4".into(),
             custom_group_title: "Custom".into(),
@@ -182,6 +184,7 @@ impl Draft {
             jellyfin_result: String::new(),
             tmdb_api_key: secret(s::SECRET_TMDB_API_KEY).await,
             tmdb_result: String::new(),
+            tmdb_wanted_search: flag(crate::tmdbfeat::WANTED_SEARCH),
             playlist_output: txt(s::PLAYLIST_OUTPUT, &d.playlist_output),
             playlist_refresh_hours: txt(s::PLAYLIST_REFRESH_HOURS, &d.playlist_refresh_hours),
             custom_group_title: txt(s::CUSTOM_GROUP_TITLE, &d.custom_group_title),
@@ -349,6 +352,15 @@ pub fn step_info(step: u8) -> StepInfo {
     }
 }
 
+fn tmdb_wanted_field(d: &Draft) -> Field {
+    Field::checkbox(
+        "tmdb_wanted_search",
+        "Search TMDB when adding to the wanted list",
+        "Pick the right title (poster, year); the wanted entry keeps its TMDB id, so it is found exactly. Needs a TMDB key.",
+        d.tmdb_wanted_search,
+    )
+}
+
 fn fields(step: u8, d: &Draft, in_wizard: bool) -> Vec<Field> {
     let keep = "Already set. Leave empty to keep it.";
     match step {
@@ -464,13 +476,17 @@ fn fields(step: u8, d: &Draft, in_wizard: bool) -> Vec<Field> {
                 "Stored. Leave it as is to keep it, type to replace it (it is tested again).",
             ),
             Field::checkbox("tmdb_remove", "Remove the TMDB key", "", false),
+            tmdb_wanted_field(d),
         ],
-        5 => vec![Field::password(
-            "tmdb_api_key",
-            "TMDB API key",
-            "The \"API Key\" (v3) from themoviedb.org, same as the Python version uses. A v4 read access token also works.",
-            &d.tmdb_api_key,
-        )],
+        5 => vec![
+            Field::password(
+                "tmdb_api_key",
+                "TMDB API key",
+                "The \"API Key\" (v3) from themoviedb.org, same as the Python version uses. A v4 read access token also works.",
+                &d.tmdb_api_key,
+            ),
+            tmdb_wanted_field(d),
+        ],
         6 => vec![
             Field::number(
                 "playlist_refresh_hours",
@@ -692,7 +708,9 @@ pub async fn apply_step(
             } else if !(keep_secrets && new.is_empty()) {
                 d.tmdb_api_key = new;
             }
+            d.tmdb_wanted_search = on("tmdb_wanted_search");
             if d.tmdb_api_key.is_empty() {
+                d.tmdb_wanted_search = false;
                 d.tmdb_result = "Not used".into();
                 return Ok(());
             }
@@ -855,6 +873,7 @@ pub async fn save_draft(
         (s::OVERWRITE_SERIES, b(d.overwrite_series)),
         (s::MATCH_TYPE, d.match_type.clone()),
         (s::TMDB_ENRICH_ENABLED, b(d.tmdb_enrich_enabled)),
+        (crate::tmdbfeat::WANTED_SEARCH, b(d.tmdb_wanted_search)),
         (s::TMDB_ENRICH_TIME, d.tmdb_enrich_time.clone()),
         (s::CAST_ENRICH_ENABLED, b(d.cast_enrich_enabled)),
         (s::CAST_ENRICH_TIME, d.cast_enrich_time.clone()),
@@ -1401,6 +1420,7 @@ pub async fn finish(State(st): State<AppState>, headers: HeaderMap) -> Response 
         s::set(&mut *tx, s::SESSION_GENERATION, "1").await?;
         s::set(&mut *tx, s::SETUP_COMPLETED, "1").await?;
         tx.commit().await?;
+        crate::tmdbfeat::reload_st(&st).await;
         anyhow::Ok(())
     }
     .await;
@@ -1506,6 +1526,7 @@ pub async fn admin_section_save(
         let mut tx = st.db.begin().await?;
         save_draft(&mut tx, &st, &d, false).await?;
         tx.commit().await?;
+        crate::tmdbfeat::reload_st(&st).await;
         anyhow::Ok(())
     }
     .await;

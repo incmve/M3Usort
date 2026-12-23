@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.6.0
+
+### ✨ New features
+
+- Wanted list can search TMDB: pick the right title (poster, year) and it is found by its TMDB id, whatever the provider calls it; titles not out yet show their release date (Admin → Settings → TMDB, off by default)
+
 ## 3.5.3
 
 ### 🐛 Fixes

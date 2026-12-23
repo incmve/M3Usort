@@ -1288,10 +1288,11 @@ pub fn match_term(term: &str, catalog: &[Prepared], fuzzy: bool) -> Vec<(i64, St
 
 async fn process_wanted(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize> {
     let fuzzy = s::get(&st.db, s::MATCH_TYPE).await?.as_deref() == Some("fuzzy");
-    let pending: Vec<(i64, String, String)> =
-        sqlx::query_as("SELECT id, kind, term FROM wanted WHERE found_at IS NULL ORDER BY id")
-            .fetch_all(&st.db)
-            .await?;
+    let pending: Vec<(i64, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, kind, term, tmdb_id FROM wanted WHERE found_at IS NULL ORDER BY id",
+    )
+    .fetch_all(&st.db)
+    .await?;
     if pending.is_empty() {
         return Ok(0);
     }
@@ -1304,9 +1305,26 @@ async fn process_wanted(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize
         .await?;
     let (movies, series) = (prepare(&movies), prepare(&series));
     let mut written = 0;
-    for (id, kind, term) in pending {
+    for (id, kind, term, tmdb) in pending {
         let is_movie = kind == "movie";
-        let matches = match_term(&term, if is_movie { &movies } else { &series }, fuzzy);
+        // Picked from TMDB: the catalog entry with the same TMDB id is the one
+        // (newest entry when the provider has several). Otherwise, or when no entry
+        // has that id yet, the title as text.
+        let by_tmdb: Option<(i64, String)> = match tmdb.as_deref().filter(|t| !t.is_empty()) {
+            Some(t) => sqlx::query_as(if is_movie {
+                "SELECT stream_id, name FROM movies WHERE tmdb_id = ? ORDER BY stream_id DESC LIMIT 1"
+            } else {
+                "SELECT series_id, name FROM series WHERE tmdb_id = ? ORDER BY series_id DESC LIMIT 1"
+            })
+            .bind(t)
+            .fetch_optional(&st.db)
+            .await?,
+            None => None,
+        };
+        let matches = match by_tmdb {
+            Some(m) => vec![m],
+            None => match_term(&term, if is_movie { &movies } else { &series }, fuzzy),
+        };
         let mut note = None;
         if matches.len() > MAX_STRING_MATCHES {
             note = Some(format!(
