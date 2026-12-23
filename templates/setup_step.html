@@ -48,7 +48,17 @@
   <h2 style="margin-top:0">TMDB account</h2>
   {% if acc.is_empty() %}
   <p class="help">Needed only for importing your watchlist. You approve on themoviedb.org once; M3Usort only reads your watchlist.</p>
-  <form method="post" action="/admin/tmdb/connect" style="margin:0"><button class="btn secondary" type="submit">Connect TMDB account</button></form>
+  <form method="post" action="/admin/tmdb/connect" style="margin:0"><button class="btn secondary" id="tmdbconnect" type="submit">Connect TMDB account</button></form>
+  <p class="help" id="tmdbneed" style="display:none;color:#e0a0a0">The watchlist import needs your TMDB account: connect it to start importing.</p>
+  <script>
+  (() => {
+    const box = document.getElementById('tmdb_watchlist'), btn = document.getElementById('tmdbconnect'), need = document.getElementById('tmdbneed');
+    if (!box || !btn) return;
+    const sync = () => { btn.classList.toggle('danger', box.checked); btn.classList.toggle('secondary', !box.checked); need.style.display = box.checked ? '' : 'none'; };
+    box.addEventListener('change', sync); sync();
+  })();
+  </script>
+  <style>.btn.danger{background:#8e2f2f;border:1px solid #8e2f2f;color:#fff}</style>
   {% else %}
   <p>Connected as <b>{{ acc }}</b>.</p>
   <form method="post" action="/admin/tmdb/disconnect" style="margin:0"><button class="btn secondary" type="submit">Disconnect</button></form>

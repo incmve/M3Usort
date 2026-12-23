@@ -182,6 +182,11 @@ pub async fn finish_connect(st: &AppState, request_token: &str) -> Result<String
     s::set(&st.db, ACCOUNT_NAME, &name)
         .await
         .map_err(|e| e.to_string())?;
+    // Connecting is only for the watchlist: switch the import on (the box may
+    // have been ticked without saving before clicking Connect).
+    s::set(&st.db, WATCHLIST, "1")
+        .await
+        .map_err(|e| e.to_string())?;
     reload_st(st).await;
     tracing::info!("TMDB account connected: {name}");
     Ok(name)

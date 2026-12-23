@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use askama::Template;
 use axum::Form;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use serde::Deserialize;
@@ -1499,12 +1499,24 @@ pub async fn finish(State(st): State<AppState>, headers: HeaderMap) -> Response 
 
 // ------------------------------------------------------------------ admin settings sections
 
-pub async fn admin_section(State(st): State<AppState>, Path(step): Path<u8>) -> Response {
+#[derive(Deserialize)]
+pub struct SectionQuery {
+    /// Error shown at the top (e.g. "Connecting failed: …" from Connect TMDB account).
+    #[serde(default)]
+    msg: String,
+}
+
+pub async fn admin_section(
+    State(st): State<AppState>,
+    Path(step): Path<u8>,
+    Query(q): Query<SectionQuery>,
+) -> Response {
     if !(2..=LAST_STEP).contains(&step) {
         return Redirect::to("/admin").into_response();
     }
+    let msg: String = q.msg.chars().take(300).collect();
     match Draft::load(&st).await {
-        Ok(d) => section_page(step, &d, String::new(), String::new()),
+        Ok(d) => section_page(step, &d, msg, String::new()),
         Err(e) => section_page(
             step,
             &Draft::default(),
