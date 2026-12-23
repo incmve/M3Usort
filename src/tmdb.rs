@@ -105,6 +105,19 @@ async fn get(
     Err("TMDB rate limit".into())
 }
 
+/// Any GET under /3 (lists for the Discover page).
+pub async fn get_json(
+    client: &Client,
+    base: &str,
+    key: &str,
+    path: &str,
+    params: &[(&str, &str)],
+) -> Result<Value, String> {
+    get(client, base, key, path, params)
+        .await
+        .map(|v| v.unwrap_or(Value::Null))
+}
+
 /// TMDB search (`search/movie` or `search/tv`), one page. Only used by
 /// `tmdbmatch`, which accepts a result only when it is unambiguous.
 pub async fn search(

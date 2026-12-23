@@ -49,6 +49,7 @@ pub struct Draft {
     tmdb_api_key: String,
     tmdb_result: String,
     tmdb_wanted_search: bool,
+    tmdb_discover: bool,
     playlist_output: String,
     playlist_refresh_hours: String,
     custom_group_title: String,
@@ -101,6 +102,7 @@ impl Default for Draft {
             tmdb_api_key: String::new(),
             tmdb_result: String::new(),
             tmdb_wanted_search: false,
+            tmdb_discover: false,
             playlist_output: "sorted.m3u".into(),
             playlist_refresh_hours: "4".into(),
             custom_group_title: "Custom".into(),
@@ -185,6 +187,7 @@ impl Draft {
             tmdb_api_key: secret(s::SECRET_TMDB_API_KEY).await,
             tmdb_result: String::new(),
             tmdb_wanted_search: flag(crate::tmdbfeat::WANTED_SEARCH),
+            tmdb_discover: flag(crate::tmdbfeat::DISCOVER),
             playlist_output: txt(s::PLAYLIST_OUTPUT, &d.playlist_output),
             playlist_refresh_hours: txt(s::PLAYLIST_REFRESH_HOURS, &d.playlist_refresh_hours),
             custom_group_title: txt(s::CUSTOM_GROUP_TITLE, &d.custom_group_title),
@@ -361,6 +364,15 @@ fn tmdb_wanted_field(d: &Draft) -> Field {
     )
 }
 
+fn tmdb_discover_field(d: &Draft) -> Field {
+    Field::checkbox(
+        "tmdb_discover",
+        "Discover page",
+        "Trending, popular and coming-soon titles from TMDB, checked against your provider; \"Discover\" shows in the menu when on. Needs a TMDB key.",
+        d.tmdb_discover,
+    )
+}
+
 fn fields(step: u8, d: &Draft, in_wizard: bool) -> Vec<Field> {
     let keep = "Already set. Leave empty to keep it.";
     match step {
@@ -477,6 +489,7 @@ fn fields(step: u8, d: &Draft, in_wizard: bool) -> Vec<Field> {
             ),
             Field::checkbox("tmdb_remove", "Remove the TMDB key", "", false),
             tmdb_wanted_field(d),
+            tmdb_discover_field(d),
         ],
         5 => vec![
             Field::password(
@@ -486,6 +499,7 @@ fn fields(step: u8, d: &Draft, in_wizard: bool) -> Vec<Field> {
                 &d.tmdb_api_key,
             ),
             tmdb_wanted_field(d),
+            tmdb_discover_field(d),
         ],
         6 => vec![
             Field::number(
@@ -709,8 +723,10 @@ pub async fn apply_step(
                 d.tmdb_api_key = new;
             }
             d.tmdb_wanted_search = on("tmdb_wanted_search");
+            d.tmdb_discover = on("tmdb_discover");
             if d.tmdb_api_key.is_empty() {
                 d.tmdb_wanted_search = false;
+                d.tmdb_discover = false;
                 d.tmdb_result = "Not used".into();
                 return Ok(());
             }
@@ -874,6 +890,7 @@ pub async fn save_draft(
         (s::MATCH_TYPE, d.match_type.clone()),
         (s::TMDB_ENRICH_ENABLED, b(d.tmdb_enrich_enabled)),
         (crate::tmdbfeat::WANTED_SEARCH, b(d.tmdb_wanted_search)),
+        (crate::tmdbfeat::DISCOVER, b(d.tmdb_discover)),
         (s::TMDB_ENRICH_TIME, d.tmdb_enrich_time.clone()),
         (s::CAST_ENRICH_ENABLED, b(d.cast_enrich_enabled)),
         (s::CAST_ENRICH_TIME, d.cast_enrich_time.clone()),

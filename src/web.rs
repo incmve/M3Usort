@@ -121,6 +121,8 @@ pub struct Page {
     pub user: String,
     /// That user came through the reverse proxy's login (no local logout).
     pub user_via_proxy: bool,
+    /// The Discover page is switched on (menu item).
+    pub discover: bool,
     /// What this visitor may open (everything for the admin).
     pub rights: crate::guests::Rights,
 }
@@ -136,6 +138,7 @@ impl Page {
             user: crate::users::viewer().name,
             user_via_proxy: crate::users::viewer().proxy,
             rights: crate::guests::rights(),
+            discover: crate::tmdbfeat::discover(),
         }
     }
     /// Login steps from outside: no menu, no version.
@@ -273,6 +276,7 @@ pub fn app_router(state: AppState) -> Router {
         .route("/library/movie/{id}", post(add_movie))
         .route("/library/series/{id}", post(add_series))
         .route("/wanted", get(wanted_page).post(wanted_add))
+        .route("/discover", get(discover_page))
         .route("/wanted/{id}/delete", post(wanted_delete))
         .route("/movies/{id}", get(movie_detail))
         .route("/series/{id}", get(series_detail))
@@ -746,6 +750,8 @@ pub struct WantedConfirm {
     tmdb: String,
     poster: String,
     release: String,
+    /// Where "Add anyway" / "Cancel" go (the Discover page or /wanted).
+    back: String,
 }
 
 /// "Which one do you mean?" after a TMDB search.
@@ -849,6 +855,9 @@ struct WantedForm {
     /// "Add my text as it is" (skip the TMDB search).
     #[serde(default)]
     text: String,
+    /// Where to go afterwards (the Discover page), else /wanted.
+    #[serde(default)]
+    back: String,
 }
 
 async fn wanted_add(
@@ -877,6 +886,11 @@ async fn wanted_add(
         .unwrap_or("")
         .to_string();
     let release: String = f.release.trim().chars().take(10).collect();
+    let back = if f.back.starts_with("/discover") && !f.back.contains("//") {
+        f.back.clone()
+    } else {
+        "/wanted".to_string()
+    };
     // Search TMDB first: pick the right title.
     if long_enough
         && crate::tmdbfeat::wanted_search()
@@ -918,14 +932,14 @@ async fn wanted_add(
                 .iter()
                 .find(|(_, f, id)| f.is_none() && id.as_deref() == Some(tmdb.as_str()))
         {
-            return redirect_with_msg("/wanted", &format!("'{t}' is already on the wanted list."));
+            return redirect_with_msg(&back, &format!("'{t}' is already on the wanted list."));
         }
         // The same title still being searched for: nothing to ask.
         if let Some((t, _, _)) = rows
             .iter()
             .find(|(t, f, _)| f.is_none() && likeness(&term, t) == Likeness::Same)
         {
-            return redirect_with_msg("/wanted", &format!("'{t}' is already on the wanted list."));
+            return redirect_with_msg(&back, &format!("'{t}' is already on the wanted list."));
         }
         if f.confirm != "1" {
             let similar: Vec<(String, String)> = rows
@@ -948,6 +962,7 @@ async fn wanted_add(
                     tmdb,
                     poster,
                     release,
+                    back: back.clone(),
                 };
                 return wanted_render(&st, &headers, String::new(), Some(confirm)).await;
             }
@@ -978,7 +993,128 @@ async fn wanted_add(
             Err(e) => format!("Saving failed: {e}"),
         }
     };
-    redirect_with_msg("/wanted", &msg)
+    redirect_with_msg(&back, &msg)
+}
+
+#[derive(Deserialize)]
+struct DiscoverQuery {
+    #[serde(default)]
+    list: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    page: Option<u32>,
+    #[serde(default)]
+    msg: Option<String>,
+}
+
+pub struct DiscoverItem {
+    hit: crate::tmdbfeat::Hit,
+    /// "library" | "provider" | "wanted" | "none"
+    state: &'static str,
+    /// Catalog id for the Add button (state "provider").
+    item_id: i64,
+    coming: String,
+}
+
+#[derive(Template)]
+#[template(path = "discover.html")]
+struct DiscoverTpl {
+    page: Page,
+    message: String,
+    list: String,
+    kind: String,
+    items: Vec<DiscoverItem>,
+    error: String,
+    pageno: u32,
+    pages: u32,
+    /// Path + query of this page, for coming back after "+ Wanted".
+    here: String,
+}
+
+async fn discover_page(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<DiscoverQuery>,
+) -> Response {
+    if !crate::tmdbfeat::discover() {
+        return (StatusCode::NOT_FOUND, "Discover is switched off").into_response();
+    }
+    let is_movie = q.kind != "series";
+    let list = match q.list.as_str() {
+        "popular" | "soon" => q.list.clone(),
+        _ => "trending".to_string(),
+    };
+    let pageno = q.page.unwrap_or(1).clamp(1, 20);
+    let kind = if is_movie { "movie" } else { "series" };
+    let (hits, pages, error) =
+        match crate::tmdbfeat::discover_list(&st, &list, is_movie, pageno).await {
+            Ok((h, p)) => (h, p, String::new()),
+            Err(e) => (Vec::new(), 1, format!("TMDB didn't answer: {e}")),
+        };
+    let mut items = Vec::new();
+    for hit in hits {
+        let (cat_sql, lib_sql) = if is_movie {
+            (
+                "SELECT stream_id FROM movies WHERE tmdb_id = ? ORDER BY stream_id DESC LIMIT 1",
+                "SELECT 1 FROM library_movies lm JOIN movies m USING (stream_id) WHERE m.tmdb_id = ? LIMIT 1",
+            )
+        } else {
+            (
+                "SELECT series_id FROM series WHERE tmdb_id = ? ORDER BY series_id DESC LIMIT 1",
+                "SELECT 1 FROM library_series ls JOIN series x USING (series_id) WHERE x.tmdb_id = ? LIMIT 1",
+            )
+        };
+        let in_lib: Option<i64> = sqlx::query_scalar(lib_sql)
+            .bind(&hit.tmdb_id)
+            .fetch_optional(&st.db)
+            .await
+            .ok()
+            .flatten();
+        let at_provider: Option<i64> = sqlx::query_scalar(cat_sql)
+            .bind(&hit.tmdb_id)
+            .fetch_optional(&st.db)
+            .await
+            .ok()
+            .flatten();
+        let wanted: Option<i64> = sqlx::query_scalar(
+            "SELECT 1 FROM wanted WHERE kind = ? AND tmdb_id = ? AND found_at IS NULL LIMIT 1",
+        )
+        .bind(kind)
+        .bind(&hit.tmdb_id)
+        .fetch_optional(&st.db)
+        .await
+        .ok()
+        .flatten();
+        let (state, item_id) = if in_lib.is_some() {
+            ("library", 0)
+        } else if let Some(id) = at_provider {
+            ("provider", id)
+        } else if wanted.is_some() {
+            ("wanted", 0)
+        } else {
+            ("none", 0)
+        };
+        let coming = crate::tmdbfeat::coming(&hit.release);
+        items.push(DiscoverItem {
+            hit,
+            state,
+            item_id,
+            coming,
+        });
+    }
+    let here = format!("/discover?list={list}&kind={kind}&page={pageno}");
+    render(DiscoverTpl {
+        page: Page::nav("Discover", st.is_admin(&headers).await),
+        message: q.msg.unwrap_or_default(),
+        list,
+        kind: kind.to_string(),
+        items,
+        error,
+        pageno,
+        pages,
+        here,
+    })
 }
 
 async fn wanted_delete(

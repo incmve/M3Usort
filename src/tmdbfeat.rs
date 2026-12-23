@@ -2,6 +2,8 @@
 //! only usable with a TMDB key:
 //! - search TMDB when adding to the wanted list (pick the right title; the wanted
 //!   entry keeps its TMDB id, so matching the catalog is exact).
+//! - a Discover page: trending / popular / coming soon from TMDB, checked
+//!   against the catalog, the library and the wanted list.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -12,8 +14,15 @@ use crate::settings as s;
 use crate::web::AppState;
 
 pub const WANTED_SEARCH: &str = "tmdb_wanted_search";
+pub const DISCOVER: &str = "tmdb_discover";
 
 static WANTED_SEARCH_ON: AtomicBool = AtomicBool::new(false);
+static DISCOVER_ON: AtomicBool = AtomicBool::new(false);
+
+/// The Discover page is on (setting on and a key stored).
+pub fn discover() -> bool {
+    DISCOVER_ON.load(Ordering::Relaxed)
+}
 
 /// Search TMDB when adding to the wanted list (setting on and a key stored).
 pub fn wanted_search() -> bool {
@@ -25,6 +34,10 @@ pub async fn reload(st_db: &SqlitePool, has_key: bool) {
     let on = |v: Option<String>| has_key && v.as_deref() == Some("1");
     WANTED_SEARCH_ON.store(
         on(s::get(st_db, WANTED_SEARCH).await.ok().flatten()),
+        Ordering::Relaxed,
+    );
+    DISCOVER_ON.store(
+        on(s::get(st_db, DISCOVER).await.ok().flatten()),
         Ordering::Relaxed,
     );
 }
@@ -124,6 +137,69 @@ pub fn parse_hits(v: &Value, is_movie: bool, max: usize) -> Vec<Hit> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// TMDB path of a Discover list.
+fn list_path(list: &str, is_movie: bool) -> &'static str {
+    match (list, is_movie) {
+        ("popular", true) => "movie/popular",
+        ("popular", false) => "tv/popular",
+        ("soon", true) => "movie/upcoming",
+        ("soon", false) => "tv/on_the_air",
+        (_, true) => "trending/movie/week",
+        (_, false) => "trending/tv/week",
+    }
+}
+
+/// One Discover list page; answers are kept for an hour (TMDB lists change
+/// slowly, and every guest opening the page shouldn't cost a call).
+pub async fn discover_list(
+    st: &AppState,
+    list: &str,
+    is_movie: bool,
+    page: u32,
+) -> Result<(Vec<Hit>, u32), String> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    type Cache = HashMap<String, (i64, Vec<Hit>, u32)>;
+    static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
+    let path = list_path(list, is_movie);
+    let ck = format!("{path}?{page}");
+    let now = crate::catalog::now_secs();
+    if let Some((at, hits, pages)) = CACHE
+        .lock()
+        .ok()
+        .and_then(|c| c.as_ref()?.get(&ck).cloned())
+        && now - at < 3600
+    {
+        return Ok((hits, pages));
+    }
+    let key = s::get_secret(&st.db, &st.key, s::SECRET_TMDB_API_KEY)
+        .await
+        .map_err(|e| e.to_string())?
+        .filter(|k| !k.is_empty())
+        .ok_or("no TMDB key")?;
+    let p = page.to_string();
+    let v = crate::tmdb::get_json(
+        &st.http,
+        &crate::integrations::tmdb_base(),
+        &key,
+        path,
+        &[("language", "en-US"), ("page", &p)],
+    )
+    .await?;
+    let pages = v
+        .get("total_pages")
+        .and_then(Value::as_u64)
+        .unwrap_or(1)
+        .min(20) as u32;
+    let hits = parse_hits(&v, is_movie, 20);
+    if let Ok(mut c) = CACHE.lock() {
+        let c = c.get_or_insert_with(HashMap::new);
+        c.retain(|_, (at, _, _)| now - *at < 3600);
+        c.insert(ck, (now, hits.clone(), pages));
+    }
+    Ok((hits, pages))
 }
 
 /// Search TMDB for a wanted title (one page, best matches first).

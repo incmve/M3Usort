@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block mainclass %} class="wide"{% endblock %}
+{% block footclass %} class="wide"{% endblock %}
+{% block content %}
+<h1>Discover</h1>
+<p class="help">Popular titles from TMDB, checked against your provider. Not there yet? Put it on the wanted list.</p>
+{% if !message.is_empty() %}<div class="msg ok">{{ message }}</div>{% endif %}
+<div class="dtabs">
+  <a class="btn{% if list != "trending" %} secondary{% endif %}" href="/discover?list=trending&kind={{ kind }}">Trending</a>
+  <a class="btn{% if list != "popular" %} secondary{% endif %}" href="/discover?list=popular&kind={{ kind }}">Popular</a>
+  <a class="btn{% if list != "soon" %} secondary{% endif %}" href="/discover?list=soon&kind={{ kind }}">{% if kind == "movie" %}Coming soon{% else %}On the air{% endif %}</a>
+  <span style="flex:1"></span>
+  <a class="btn{% if kind != "movie" %} secondary{% endif %}" href="/discover?list={{ list }}&kind=movie">Movies</a>
+  <a class="btn{% if kind != "series" %} secondary{% endif %}" href="/discover?list={{ list }}&kind=series">Series</a>
+</div>
+{% if !error.is_empty() %}<div class="msg err">{{ error }}</div>{% endif %}
+<div class="grid">
+{% for it in items %}
+<div class="tile" title="{{ it.hit.title }}">
+  <div class="img">{% if it.hit.poster.is_empty() %}<span>{{ it.hit.title }}</span>{% else %}<img src="{{ it.hit.poster }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}</div>
+  <div class="meta">
+    <span class="name">{{ it.hit.title }}</span>
+    <div class="sub">{% if !it.coming.is_empty() %}{{ it.coming }}{% else %}{{ it.hit.year }}{% endif %}</div>
+    {% if it.state == "library" %}<div class="have">✓ In library</div>
+    {% else if it.state == "provider" %}{% if page.rights.add %}<form method="post" action="/library/{{ kind }}/{{ it.item_id }}" class="add-form"><button class="btn secondary add" type="submit">Add</button></form>{% endif %}<div class="sub">At your provider</div>
+    {% else if it.state == "wanted" %}<div class="have" style="color:#e8c987">★ On wanted list</div>
+    {% else %}{% if page.rights.wanted %}<form method="post" action="/wanted" class="add-form-w">
+      <input type="hidden" name="kind" value="{{ kind }}">
+      <input type="hidden" name="term" value="{{ it.hit.term() }}">
+      <input type="hidden" name="tmdb" value="{{ it.hit.tmdb_id }}">
+      <input type="hidden" name="poster" value="{{ it.hit.poster }}">
+      <input type="hidden" name="release" value="{{ it.hit.release }}">
+      <input type="hidden" name="back" value="{{ here }}">
+      <button class="btn secondary add" type="submit">+ Wanted</button></form>{% endif %}<div class="sub">Not at your provider yet</div>
+    {% endif %}
+  </div>
+</div>
+{% endfor %}
+</div>
+{% if pages > 1 %}<div class="actions" style="justify-content:center;margin-top:1rem">
+  {% if pageno > 1 %}<a class="btn secondary" href="/discover?list={{ list }}&kind={{ kind }}&page={{ pageno - 1 }}">← Previous</a>{% endif %}
+  <span class="help">page {{ pageno }} of {{ pages }}</span>
+  {% if pageno < pages %}<a class="btn secondary" href="/discover?list={{ list }}&kind={{ kind }}&page={{ pageno + 1 }}">Next →</a>{% endif %}
+</div>{% endif %}
+<p class="help" style="margin-top:1rem">Data and images from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+<style>
+.dtabs{display:flex;gap:.5rem;flex-wrap:wrap;margin:.6rem 0 1rem}.dtabs .btn{padding:.35rem .9rem}
+.tile .add-form-w{margin-top:auto;padding-top:.4rem}
+</style>
+{% endblock %}
