@@ -63,6 +63,10 @@ pub struct RunLog {
     series_switched: usize,
     /// Shows whose folder was deleted outside M3Usort.
     series_removed: usize,
+    /// Movies whose provider entry disappeared and were pointed at a new one.
+    movies_repaired: Vec<String>,
+    /// Movies gone at the provider without a replacement (all, not just new ones).
+    movies_gone: usize,
     jellyfin: Option<String>,
 }
 
@@ -93,6 +97,18 @@ impl RunLog {
             parts.push(format!(
                 "{} series switched to a working catalog entry",
                 self.series_switched
+            ));
+        }
+        if !self.movies_repaired.is_empty() {
+            parts.push(format!(
+                "movies repaired: {}",
+                self.movies_repaired.join(", ")
+            ));
+        }
+        if self.movies_gone > 0 {
+            parts.push(format!(
+                "{} movie(s) gone at the provider",
+                self.movies_gone
             ));
         }
         if self.series_removed > 0 {
@@ -821,6 +837,147 @@ async fn subfolders(base: &Path) -> Vec<String> {
 /// Match folders that aren't in the library yet (e.g. made by the Python version)
 /// to the catalog by name: exact, case-insensitive, then Python's normalized name.
 /// Folders with real video files are left alone (no duplicates in Jellyfin).
+/// Movies in the library whose entry the provider removed (it often re-adds the
+/// same film under a new id): find the same film again, by TMDB id or by title
+/// and year, and point the .strm at it. Series already do this in sync_series.
+async fn repair_movies(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize> {
+    let Some(base) = dirs(st).await?.movies else {
+        return Ok(0);
+    };
+    // Remembers each library movie's TMDB id while the provider still lists it,
+    // because the catalog row (and its id) is gone once the provider drops it.
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS library_movie_ids (
+            stream_id INTEGER PRIMARY KEY, tmdb_id TEXT, gone_since INTEGER)",
+    )
+    .execute(&st.db)
+    .await?;
+    sqlx::query(
+        "INSERT INTO library_movie_ids (stream_id, tmdb_id)
+         SELECT lm.stream_id, m.tmdb_id FROM library_movies lm JOIN movies m USING (stream_id)
+         WHERE m.tmdb_id IS NOT NULL AND m.tmdb_id != ''
+         ON CONFLICT (stream_id) DO UPDATE SET
+           tmdb_id = excluded.tmdb_id, gone_since = NULL",
+    )
+    .execute(&st.db)
+    .await?;
+    sqlx::query(
+        "UPDATE library_movie_ids SET gone_since = NULL
+         WHERE gone_since IS NOT NULL AND stream_id IN (SELECT stream_id FROM movies)",
+    )
+    .execute(&st.db)
+    .await?;
+    let in_catalog: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM movies")
+        .fetch_one(&st.db)
+        .await?;
+    let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM library_movies")
+        .fetch_one(&st.db)
+        .await?;
+    let gone: Vec<(i64, String, Option<String>, Option<i64>)> = sqlx::query_as(
+        "SELECT lm.stream_id, lm.folder, i.tmdb_id, i.gone_since FROM library_movies lm
+         LEFT JOIN library_movie_ids i USING (stream_id)
+         WHERE NOT EXISTS (SELECT 1 FROM movies m WHERE m.stream_id = lm.stream_id)",
+    )
+    .fetch_all(&st.db)
+    .await?;
+    if gone.is_empty() {
+        return Ok(0);
+    }
+    // An empty or half catalog (provider hiccup) is no reason to rewrite files.
+    if in_catalog == 0 || (gone.len() > 5 && gone.len() as i64 * 5 > total) {
+        tracing::warn!(
+            "movie check: {} of {total} library movies are missing from the catalog; skipping, the catalog looks incomplete",
+            gone.len()
+        );
+        return Ok(0);
+    }
+    let x = xtream(st).await?;
+    let catalog: Vec<(i64, String, Option<String>)> =
+        sqlx::query_as("SELECT stream_id, name, tmdb_id FROM movies")
+            .fetch_all(&st.db)
+            .await?;
+    let mut taken: HashSet<i64> = sqlx::query_scalar("SELECT stream_id FROM library_movies")
+        .fetch_all(&st.db)
+        .await?
+        .into_iter()
+        .collect();
+    let mut written = 0;
+    for (old_id, folder, tmdb, gone_since) in gone {
+        let dir = base.join(&folder);
+        if !dir.is_dir() {
+            continue; // deleted outside M3Usort; the folder check elsewhere handles that
+        }
+        let (fbare, fyear) = strip_year(&folder);
+        let fwords: HashSet<String> = title_words(&fbare).into_iter().collect();
+        let pick = |m: &&(i64, String, Option<String>)| !taken.contains(&m.0);
+        // 1. Same TMDB id. 2. Same title words and the same year.
+        let found = tmdb
+            .filter(|t| !t.is_empty())
+            .and_then(|t| {
+                catalog
+                    .iter()
+                    .filter(pick)
+                    .filter(|m| m.2.as_deref() == Some(t.as_str()))
+                    .max_by_key(|m| m.0)
+            })
+            .or_else(|| {
+                if fwords.is_empty() || fyear.is_none() {
+                    return None;
+                }
+                catalog
+                    .iter()
+                    .filter(pick)
+                    .filter(|m| {
+                        let (b, y) = strip_year(&m.1);
+                        y == fyear && title_words(&b).into_iter().collect::<HashSet<_>>() == fwords
+                    })
+                    .max_by_key(|m| m.0)
+            });
+        let found = found.map(|(id, name, _)| (*id, name.clone()));
+        let Some((new_id, new_name)) = found else {
+            log.movies_gone += 1;
+            if gone_since.is_none() {
+                tracing::warn!("{folder}: gone at the provider, no replacement found (yet)");
+                sqlx::query(
+                    "INSERT INTO library_movie_ids (stream_id, gone_since) VALUES (?, ?)
+                     ON CONFLICT (stream_id) DO UPDATE SET gone_since = excluded.gone_since",
+                )
+                .bind(old_id)
+                .bind(now_secs())
+                .execute(&st.db)
+                .await?;
+            }
+            continue;
+        };
+        // The .strm that is there (adopted folders may use another file name).
+        let file = std::fs::read_dir(&dir)
+            .ok()
+            .and_then(|rd| {
+                rd.flatten()
+                    .map(|e| e.file_name().to_string_lossy().to_string())
+                    .find(|n| n.to_lowercase().ends_with(".strm"))
+            })
+            .unwrap_or_else(|| format!("{folder}.strm"));
+        taken.insert(new_id);
+        write_strm(&dir.join(&file), &movie_url(&x, new_id)).await?;
+        sqlx::query("UPDATE library_movies SET stream_id = ? WHERE stream_id = ?")
+            .bind(new_id)
+            .bind(old_id)
+            .execute(&st.db)
+            .await?;
+        sqlx::query("DELETE FROM library_movie_ids WHERE stream_id = ?")
+            .bind(old_id)
+            .execute(&st.db)
+            .await?;
+        tracing::info!(
+            "Repaired: {folder}/{file} now plays '{new_name}' (provider id {old_id} → {new_id})"
+        );
+        log.movies_repaired.push(folder.clone());
+        written += 1;
+    }
+    Ok(written)
+}
+
 async fn adopt_folders(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize> {
     let d = dirs(st).await?;
     let mut written = 0;
@@ -1218,6 +1375,7 @@ pub async fn run_vod_job(st: &AppState, manual: bool) -> anyhow::Result<String> 
     let mut log = RunLog::default();
     let result = async {
         let mut written = adopt_folders(st, &mut log).await?;
+        written += repair_movies(st, &mut log).await?;
         written += process_wanted(st, &mut log).await?;
         written += sync_series(st, &mut log).await?;
         if written > 0 {

@@ -2,6 +2,10 @@
 
 ## 3.5.2
 
+### 🐛 Fixes
+
+- Movies the provider re-adds under a new id keep playing: M3Usort finds the same film again (TMDB id, or title and year) and fixes the .strm; movies without a replacement are reported once in the log
+
 ### 🧹 Other changes
 
 - The log says who added a movie or show and who added or removed a wanted title: guests by IP, logged-in users by name and IP
