@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use askama::Template;
 use axum::Form;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use serde::Deserialize;
@@ -48,6 +48,9 @@ pub struct Draft {
     jellyfin_result: String,
     tmdb_api_key: String,
     tmdb_result: String,
+    tmdb_wanted_search: bool,
+    tmdb_discover: bool,
+    tmdb_watchlist: bool,
     playlist_output: String,
     playlist_refresh_hours: String,
     custom_group_title: String,
@@ -99,6 +102,9 @@ impl Default for Draft {
             jellyfin_result: String::new(),
             tmdb_api_key: String::new(),
             tmdb_result: String::new(),
+            tmdb_wanted_search: false,
+            tmdb_discover: false,
+            tmdb_watchlist: false,
             playlist_output: "sorted.m3u".into(),
             playlist_refresh_hours: "4".into(),
             custom_group_title: "Custom".into(),
@@ -182,6 +188,9 @@ impl Draft {
             jellyfin_result: String::new(),
             tmdb_api_key: secret(s::SECRET_TMDB_API_KEY).await,
             tmdb_result: String::new(),
+            tmdb_wanted_search: flag(crate::tmdbfeat::WANTED_SEARCH),
+            tmdb_discover: flag(crate::tmdbfeat::DISCOVER),
+            tmdb_watchlist: flag(crate::tmdbfeat::WATCHLIST),
             playlist_output: txt(s::PLAYLIST_OUTPUT, &d.playlist_output),
             playlist_refresh_hours: txt(s::PLAYLIST_REFRESH_HOURS, &d.playlist_refresh_hours),
             custom_group_title: txt(s::CUSTOM_GROUP_TITLE, &d.custom_group_title),
@@ -349,6 +358,24 @@ pub fn step_info(step: u8) -> StepInfo {
     }
 }
 
+fn tmdb_wanted_field(d: &Draft) -> Field {
+    Field::checkbox(
+        "tmdb_wanted_search",
+        "Search TMDB when adding to the wanted list",
+        "Pick the right title (poster, year); the wanted entry keeps its TMDB id, so it is found exactly. Needs a TMDB key.",
+        d.tmdb_wanted_search,
+    )
+}
+
+fn tmdb_discover_field(d: &Draft) -> Field {
+    Field::checkbox(
+        "tmdb_discover",
+        "Discover page",
+        "Trending, popular and coming-soon titles from TMDB, checked against your provider; \"Discover\" shows in the menu when on. Needs a TMDB key.",
+        d.tmdb_discover,
+    )
+}
+
 fn fields(step: u8, d: &Draft, in_wizard: bool) -> Vec<Field> {
     let keep = "Already set. Leave empty to keep it.";
     match step {
@@ -464,13 +491,25 @@ fn fields(step: u8, d: &Draft, in_wizard: bool) -> Vec<Field> {
                 "Stored. Leave it as is to keep it, type to replace it (it is tested again).",
             ),
             Field::checkbox("tmdb_remove", "Remove the TMDB key", "", false),
+            tmdb_wanted_field(d),
+            tmdb_discover_field(d),
+            Field::checkbox(
+                "tmdb_watchlist",
+                "Import my TMDB watchlist into the wanted list",
+                "Each VOD run adds new titles from your watchlist (once: remove one from the wanted list and it stays off). Connect your TMDB account below.",
+                d.tmdb_watchlist,
+            ),
         ],
-        5 => vec![Field::password(
-            "tmdb_api_key",
-            "TMDB API key",
-            "The \"API Key\" (v3) from themoviedb.org, same as the Python version uses. A v4 read access token also works.",
-            &d.tmdb_api_key,
-        )],
+        5 => vec![
+            Field::password(
+                "tmdb_api_key",
+                "TMDB API key",
+                "The \"API Key\" (v3) from themoviedb.org, same as the Python version uses. A v4 read access token also works.",
+                &d.tmdb_api_key,
+            ),
+            tmdb_wanted_field(d),
+            tmdb_discover_field(d),
+        ],
         6 => vec![
             Field::number(
                 "playlist_refresh_hours",
@@ -692,7 +731,13 @@ pub async fn apply_step(
             } else if !(keep_secrets && new.is_empty()) {
                 d.tmdb_api_key = new;
             }
+            d.tmdb_wanted_search = on("tmdb_wanted_search");
+            d.tmdb_discover = on("tmdb_discover");
+            d.tmdb_watchlist = on("tmdb_watchlist");
             if d.tmdb_api_key.is_empty() {
+                d.tmdb_wanted_search = false;
+                d.tmdb_discover = false;
+                d.tmdb_watchlist = false;
                 d.tmdb_result = "Not used".into();
                 return Ok(());
             }
@@ -855,6 +900,9 @@ pub async fn save_draft(
         (s::OVERWRITE_SERIES, b(d.overwrite_series)),
         (s::MATCH_TYPE, d.match_type.clone()),
         (s::TMDB_ENRICH_ENABLED, b(d.tmdb_enrich_enabled)),
+        (crate::tmdbfeat::WANTED_SEARCH, b(d.tmdb_wanted_search)),
+        (crate::tmdbfeat::DISCOVER, b(d.tmdb_discover)),
+        (crate::tmdbfeat::WATCHLIST, b(d.tmdb_watchlist)),
         (s::TMDB_ENRICH_TIME, d.tmdb_enrich_time.clone()),
         (s::CAST_ENRICH_ENABLED, b(d.cast_enrich_enabled)),
         (s::CAST_ENRICH_TIME, d.cast_enrich_time.clone()),
@@ -1017,6 +1065,8 @@ pub struct StepTpl {
     pub submit_label: &'static str,
     /// "Skip to finish" link (wizard, after the required steps).
     pub finish_link: bool,
+    /// Settings → TMDB with a key: Some(account name, "" when not connected).
+    pub tmdb_account: Option<String>,
 }
 
 #[derive(Template)]
@@ -1063,6 +1113,7 @@ fn step_page(step: u8, d: &Draft, error: String) -> Response {
             _ => "Next →",
         },
         finish_link: step > REQUIRED_STEPS && d.done >= REQUIRED_STEPS,
+        tmdb_account: None,
     })
 }
 
@@ -1089,6 +1140,8 @@ fn section_page(step: u8, d: &Draft, error: String, success: String) -> Response
             _ => "Save",
         },
         finish_link: false,
+        tmdb_account: (step == 5 && !d.tmdb_api_key.is_empty())
+            .then(|| crate::tmdbfeat::account_name().unwrap_or_default()),
     })
 }
 
@@ -1401,6 +1454,7 @@ pub async fn finish(State(st): State<AppState>, headers: HeaderMap) -> Response 
         s::set(&mut *tx, s::SESSION_GENERATION, "1").await?;
         s::set(&mut *tx, s::SETUP_COMPLETED, "1").await?;
         tx.commit().await?;
+        crate::tmdbfeat::reload_st(&st).await;
         anyhow::Ok(())
     }
     .await;
@@ -1445,12 +1499,24 @@ pub async fn finish(State(st): State<AppState>, headers: HeaderMap) -> Response 
 
 // ------------------------------------------------------------------ admin settings sections
 
-pub async fn admin_section(State(st): State<AppState>, Path(step): Path<u8>) -> Response {
+#[derive(Deserialize)]
+pub struct SectionQuery {
+    /// Error shown at the top (e.g. "Connecting failed: …" from Connect TMDB account).
+    #[serde(default)]
+    msg: String,
+}
+
+pub async fn admin_section(
+    State(st): State<AppState>,
+    Path(step): Path<u8>,
+    Query(q): Query<SectionQuery>,
+) -> Response {
     if !(2..=LAST_STEP).contains(&step) {
         return Redirect::to("/admin").into_response();
     }
+    let msg: String = q.msg.chars().take(300).collect();
     match Draft::load(&st).await {
-        Ok(d) => section_page(step, &d, String::new(), String::new()),
+        Ok(d) => section_page(step, &d, msg, String::new()),
         Err(e) => section_page(
             step,
             &Draft::default(),
@@ -1506,6 +1572,7 @@ pub async fn admin_section_save(
         let mut tx = st.db.begin().await?;
         save_draft(&mut tx, &st, &d, false).await?;
         tx.commit().await?;
+        crate::tmdbfeat::reload_st(&st).await;
         anyhow::Ok(())
     }
     .await;

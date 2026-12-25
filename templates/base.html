@@ -102,7 +102,8 @@ nav.tabs a{margin-right:1rem}
   {% else %}
   {% if page.rights.browse %}<a href="/movies">Movies</a>
   <a href="/series">Series</a>
-  <a href="/new">New</a>{% endif %}
+  <a href="/new">New</a>{% if page.discover %}
+  <a href="/discover">Discover</a>{% endif %}{% endif %}
   {% if page.rights.wanted %}<a href="/wanted">Wanted</a>{% endif %}
   {% if page.rights.live %}<a href="/live">Live TV</a>{% endif %}
   {% if page.is_admin %}

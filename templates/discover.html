@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% block mainclass %} class="wide"{% endblock %}
+{% block footclass %} class="wide"{% endblock %}
+{% block content %}
+<h1>Discover</h1>
+<p class="help">Popular titles from TMDB, checked against your provider. Not there yet? Put it on the wanted list.</p>
+{% if !message.is_empty() %}<div class="msg ok">{{ message }}</div>{% endif %}
+<div class="dtabs">
+  <a class="btn{% if list != "trending" %} secondary{% endif %}" href="/discover?list=trending&kind={{ kind }}">Trending</a>
+  <a class="btn{% if list != "popular" %} secondary{% endif %}" href="/discover?list=popular&kind={{ kind }}">Popular</a>
+  <a class="btn{% if list != "soon" %} secondary{% endif %}" href="/discover?list=soon&kind={{ kind }}">{% if kind == "movie" %}Coming soon{% else %}On the air{% endif %}</a>
+  <span style="flex:1"></span>
+  <a class="btn{% if kind != "movie" %} secondary{% endif %}" href="/discover?list={{ list }}&kind=movie">Movies</a>
+  <a class="btn{% if kind != "series" %} secondary{% endif %}" href="/discover?list={{ list }}&kind=series">Series</a>
+</div>
+{% if !error.is_empty() %}<div class="msg err">{{ error }}</div>{% endif %}
+<div class="grid">
+{% for it in items %}
+<div class="tile" title="{{ it.hit.title }}"
+  data-title="{{ it.hit.title }}" data-year="{% if !it.coming.is_empty() %}{{ it.coming }}{% else %}{{ it.hit.year }}{% endif %}"
+  data-plot="{{ it.hit.overview }}" data-poster="{{ it.hit.poster }}" data-tmdb="{{ it.hit.tmdb_url(kind == "movie") }}"
+  data-detail="{% if it.item_id > 0 %}/{% if kind == "movie" %}movies{% else %}series{% endif %}/{{ it.item_id }}{% endif %}">
+  <a href="#" class="img dopen">{% if it.hit.poster.is_empty() %}<span>{{ it.hit.title }}</span>{% else %}<img src="{{ it.hit.poster }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}</a>
+  <div class="meta">
+    <a href="#" class="name dopen">{{ it.hit.title }}</a>
+    <div class="sub">{% if !it.coming.is_empty() %}{{ it.coming }}{% else %}{{ it.hit.year }}{% endif %}</div>
+    {% if it.state == "library" %}<div class="have">✓ In library</div>
+    {% else if it.state == "provider" %}{% if page.rights.add %}<form method="post" action="/library/{{ kind }}/{{ it.item_id }}" class="add-form"><button class="btn secondary add" type="submit">Add</button></form>{% endif %}<div class="sub">At your provider</div>
+    {% else if it.state == "wanted" %}<div class="have" style="color:#e8c987">★ On wanted list</div>
+    {% else %}{% if page.rights.wanted %}<form method="post" action="/wanted" class="add-form-w">
+      <input type="hidden" name="kind" value="{{ kind }}">
+      <input type="hidden" name="term" value="{{ it.hit.term() }}">
+      <input type="hidden" name="tmdb" value="{{ it.hit.tmdb_id }}">
+      <input type="hidden" name="poster" value="{{ it.hit.poster }}">
+      <input type="hidden" name="release" value="{{ it.hit.release }}">
+      <input type="hidden" name="back" value="{{ here }}">
+      <button class="btn secondary add" type="submit">+ Wanted</button></form>{% endif %}<div class="sub">Not at your provider yet</div>
+    {% endif %}
+  </div>
+</div>
+{% endfor %}
+</div>
+{% if pages > 1 %}<div class="actions" style="justify-content:center;margin-top:1rem">
+  {% if pageno > 1 %}<a class="btn secondary" href="/discover?list={{ list }}&kind={{ kind }}&page={{ pageno - 1 }}">← Previous</a>{% endif %}
+  <span class="help">page {{ pageno }} of {{ pages }}</span>
+  {% if pageno < pages %}<a class="btn secondary" href="/discover?list={{ list }}&kind={{ kind }}&page={{ pageno + 1 }}">Next →</a>{% endif %}
+</div>{% endif %}
+<p class="help" style="margin-top:1rem">Data and images from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+<dialog id="dinfo">
+  <div class="dwrap">
+    <div class="dposter"><img id="d-poster" alt="" referrerpolicy="no-referrer"></div>
+    <div class="dtext">
+      <h2 id="d-title" style="margin:0"></h2>
+      <div class="help" id="d-year"></div>
+      <p id="d-plot"></p>
+      <div class="actions" style="justify-content:flex-start;flex-wrap:wrap">
+        <a class="btn secondary" id="d-detail" href="#">Details and cast</a>
+        <a class="btn secondary" id="d-tmdb" href="#" target="_blank" rel="noopener noreferrer">On TMDB ↗</a>
+        <span id="d-action"></span>
+        <button class="btn secondary" type="button" id="d-close">Close</button>
+      </div>
+    </div>
+  </div>
+</dialog>
+<script>
+(() => {
+  const dlg = document.getElementById('dinfo'), $ = (id) => document.getElementById(id);
+  // Open the details: plot, links, and the tile's own button (moved in, moved back on close).
+  let moved = null, mark = null;
+  const putBack = () => { if (moved) { mark.replaceWith(moved); moved = null; } };
+  document.addEventListener('click', (ev) => {
+    const a = ev.target.closest('.dopen'); if (!a) return;
+    ev.preventDefault();
+    const t = a.closest('.tile'), d = t.dataset;
+    $('d-title').textContent = d.title; $('d-year').textContent = d.year;
+    $('d-plot').textContent = d.plot || 'No description on TMDB.';
+    const img = $('d-poster'); img.parentNode.style.display = d.poster ? '' : 'none'; if (d.poster) img.src = d.poster;
+    $('d-detail').style.display = d.detail ? '' : 'none'; $('d-detail').href = d.detail || '#';
+    $('d-tmdb').href = d.tmdb;
+    putBack();
+    const f = t.querySelector('form');
+    if (f) { mark = document.createComment(''); f.replaceWith(mark); moved = f; $('d-action').appendChild(f); }
+    dlg.showModal();
+  });
+  $('d-close').addEventListener('click', () => dlg.close());
+  dlg.addEventListener('close', putBack);
+  dlg.addEventListener('click', (ev) => { if (ev.target === dlg) dlg.close(); });
+  // "+ Wanted" without leaving the page (and without jumping to the top).
+  document.addEventListener('submit', async (ev) => {
+    const f = ev.target; if (!f.matches('form.add-form-w')) return;
+    ev.preventDefault();
+    const b = f.querySelector('button'); b.disabled = true; const label = b.textContent; b.textContent = 'Adding…';
+    try {
+      const r = await fetch(f.action, {method: 'POST', body: new URLSearchParams(new FormData(f))});
+      const u = new URL(r.url);
+      if (r.ok && r.redirected && u.pathname === '/discover') {
+        const msg = u.searchParams.get('msg') || 'On the wanted list.';
+        const done = document.createElement('div'); done.className = 'have'; done.style.color = '#e8c987';
+        const ok = / added\.|already on the wanted list/.test(msg);
+        done.textContent = ok ? '★ On wanted list' : msg;
+        done.title = msg; f.replaceWith(done);
+        if (moved === f) moved = done; // added from the dialog: the tile gets the result on close
+      } else {
+        f.submit(); // a question (similar title already wanted) or an error: show that page
+      }
+    } catch (e) { b.textContent = label; b.disabled = false; alert('Request failed: ' + e); }
+  });
+})();
+</script>
+<style>
+#dinfo{max-width:40rem;width:calc(100% - 2rem);background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:1rem}
+#dinfo::backdrop{background:rgba(0,0,0,.6)}
+.dwrap{display:flex;gap:1rem}.dposter{flex:0 0 9rem}.dposter img{width:100%;border-radius:6px}
+.dtext{flex:1;min-width:0}#d-plot{line-height:1.45}
+#d-action form{margin:0}#d-action .add{width:auto;padding:.55rem 1.1rem;font-size:1rem}
+@media (max-width:560px){.dwrap{flex-direction:column}.dposter{flex:none;width:8rem}}
+.dtabs{display:flex;gap:.5rem;flex-wrap:wrap;margin:.6rem 0 1rem}.dtabs .btn{padding:.35rem .9rem}
+.tile .add-form-w{margin-top:auto;padding-top:.4rem}
+</style>
+{% endblock %}

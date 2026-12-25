@@ -25,6 +25,7 @@ mod pymigrate;
 mod settings;
 mod setup;
 mod tmdb;
+mod tmdbfeat;
 mod tmdbmatch;
 mod users;
 mod version;
@@ -234,8 +235,10 @@ async fn start_app(
     jfcollections::ensure_tables(&pool).await?;
     probe::ensure_table(&pool).await?;
     users::ensure_table(&pool).await?;
+    tmdbfeat::ensure_columns(&pool).await?;
     guests::load(&pool).await;
     let state = web::AppState::new(pool, key, update).await?;
+    tmdbfeat::reload_st(&state).await;
     catalog::spawn_scheduler(state.clone());
     Ok(web::app_router(state))
 }

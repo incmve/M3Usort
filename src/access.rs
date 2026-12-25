@@ -297,6 +297,7 @@ fn open_path(p: &str) -> bool {
         || p == "/setup"
         || p.starts_with("/setup/") // own gate: setup window + guest network
         || p.starts_with("/m3u/") // playlist password
+        || p == "/tmdb/callback" // own check: the request token M3Usort asked for
 }
 
 /// Guest pages: free on the home network; from outside an admin login or a

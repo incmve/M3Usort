@@ -2,6 +2,40 @@
 {% block content %}
 <h1>Wanted</h1>
 {% if !message.is_empty() %}<div class="msg ok">{{ message }}</div>{% endif %}
+{% if let Some(p) = pick %}
+<div class="card" id="pick">
+  <p style="margin-top:0"><b>Which one do you mean?</b> <span class="help">Results from TMDB for '{{ p.term }}'.</span></p>
+  <div class="picks">
+  {% for h in p.hits %}
+  <form method="post" action="/wanted" class="pickrow">
+    <input type="hidden" name="kind" value="{{ p.kind }}">
+    <input type="hidden" name="term" value="{{ h.term() }}">
+    <input type="hidden" name="tmdb" value="{{ h.tmdb_id }}">
+    <input type="hidden" name="poster" value="{{ h.poster }}">
+    <input type="hidden" name="release" value="{{ h.release }}">
+    <div class="pp">{% if h.poster.is_empty() %}<span>?</span>{% else %}<img src="{{ h.poster }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}</div>
+    <div class="pt"><b>{{ h.title }}</b>{% if !h.year.is_empty() %} <span class="help">({{ h.year }})</span>{% endif %}
+      {% if !h.overview.is_empty() %}<div class="help">{{ h.short() }}</div>{% endif %}</div>
+    <button class="btn secondary" type="submit">This one</button>
+  </form>
+  {% endfor %}
+  </div>
+  <form method="post" action="/wanted" class="actions" style="margin:.6rem 0 0">
+    <input type="hidden" name="kind" value="{{ p.kind }}">
+    <input type="hidden" name="term" value="{{ p.term }}">
+    <input type="hidden" name="text" value="1">
+    <a class="btn secondary" href="/wanted">Cancel</a>
+    <button class="btn secondary" type="submit">None of these: add '{{ p.term }}' as text</button>
+  </form>
+</div>
+<style>
+.picks{display:flex;flex-direction:column;gap:.4rem}
+.pickrow{display:flex;gap:.7rem;align-items:center;margin:0;padding:.35rem;border:1px solid var(--line);border-radius:6px}
+.pp{width:46px;flex:0 0 46px;aspect-ratio:2/3;background:#0f1115;border-radius:4px;overflow:hidden;display:flex;align-items:center;justify-content:center;color:#555}
+.pp img{width:100%;height:100%;object-fit:cover}
+.pt{flex:1;min-width:0}.pt .help{font-size:.8rem}
+</style>
+{% endif %}
 {% if let Some(c) = confirm %}
 <div class="card" id="similar" style="border-color:#e8c987">
   <p style="margin-top:0"><b>'{{ c.term }}'</b> looks like {% if c.similar.len() == 1 %}a title{% else %}titles{% endif %} you already have:</p>
@@ -12,14 +46,18 @@
     <input type="hidden" name="kind" value="{{ c.kind }}">
     <input type="hidden" name="term" value="{{ c.term }}">
     <input type="hidden" name="confirm" value="1">
-    <a class="btn secondary" href="/wanted">Cancel</a>
+    <input type="hidden" name="tmdb" value="{{ c.tmdb }}">
+    <input type="hidden" name="poster" value="{{ c.poster }}">
+    <input type="hidden" name="release" value="{{ c.release }}">
+    <input type="hidden" name="back" value="{{ c.back }}">
+    <a class="btn secondary" href="{{ c.back }}">Cancel</a>
     <button class="btn" type="submit">Add anyway</button>
   </form>
 </div>
 {% endif %}
 <form method="post" action="/wanted" class="card filters" style="margin-bottom:1rem">
   <select name="kind"><option value="movie">Movie</option><option value="series">Series</option></select>
-  <input type="text" name="term" placeholder="Title to look for, e.g. Dune Part Three" required>
+  <input type="text" name="term" placeholder="{% if tmdb_search %}Title to search on TMDB{% else %}Title to look for{% endif %}, e.g. Dune Part Three" required>
   <button class="btn" type="submit">Add to wanted</button>
 </form>
 <p class="help">For titles that aren't in the catalog yet. Each VOD run searches for them (matching method under Settings → Schedules); when found, the .strm files are written and the term moves to "Found". Titles that are already in the catalog: use the <em>Add</em> button on Movies or Series.</p>
@@ -48,6 +86,7 @@
 .wcard{padding:.2rem .8rem}
 table.wl td{vertical-align:middle}table.wl td:first-child{color:var(--text);width:auto}
 .wt{font-weight:500}
+img.wp{width:24px;height:36px;object-fit:cover;border-radius:3px;vertical-align:middle;margin-right:.5rem}
 td.wm{color:var(--muted);font-size:.85rem;width:38%;word-break:normal}
 .s-new{color:var(--muted)}.s-miss{color:#e8c987}.s-hit{color:#8fd19e}
 h3.wgrp{font-size:1rem;margin:1.2rem 0 .4rem}h3.wgrp .n{color:var(--muted);font-weight:400}

@@ -149,7 +149,12 @@ fn needed(method: &Method, path: &str) -> Option<Need> {
         && method == Method::POST
     {
         Some(|r| r.add)
-    } else if under("/movies") || under("/series") || p == "/new" || under("/actor") {
+    } else if under("/movies")
+        || under("/series")
+        || p == "/new"
+        || under("/actor")
+        || p == "/discover"
+    {
         Some(|r| r.browse)
     } else if under("/wanted") {
         Some(|r| r.wanted)

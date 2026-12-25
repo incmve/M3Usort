@@ -14,7 +14,7 @@ With [reverse-proxy login](#your-reverse-proxy-eg-zoraxy), people from outside a
 
 ### What guests can do
 
-**Admin → Users → What guests can do**: Dashboard, Refresh catalog now, Browse (Movies, Series, New), Add titles, Wanted list, Live TV. All on by default, except Refresh catalog now. This applies to guests at home, users and proxy users alike. Anything off is gone from the menu and its pages are blocked. With everything off, guests see "nothing here for guests".
+**Admin → Users → What guests can do**: Dashboard, Refresh catalog now, Browse (Movies, Series, New, and Discover when it is on), Add titles, Wanted list, Live TV. All on by default, except Refresh catalog now. This applies to guests at home, users and proxy users alike. Anything off is gone from the menu and its pages are blocked. With everything off, guests see "nothing here for guests".
 
 ## Your own networks
 

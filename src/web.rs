@@ -121,6 +121,8 @@ pub struct Page {
     pub user: String,
     /// That user came through the reverse proxy's login (no local logout).
     pub user_via_proxy: bool,
+    /// The Discover page is switched on (menu item).
+    pub discover: bool,
     /// What this visitor may open (everything for the admin).
     pub rights: crate::guests::Rights,
 }
@@ -136,6 +138,7 @@ impl Page {
             user: crate::users::viewer().name,
             user_via_proxy: crate::users::viewer().proxy,
             rights: crate::guests::rights(),
+            discover: crate::tmdbfeat::discover(),
         }
     }
     /// Login steps from outside: no menu, no version.
@@ -206,6 +209,8 @@ pub fn app_router(state: AppState) -> Router {
         .route("/users", get(crate::users::users_page))
         .route("/users/new", post(crate::users::user_new))
         .route("/users/mode", post(crate::users::mode_save))
+        .route("/tmdb/connect", post(tmdb_connect))
+        .route("/tmdb/disconnect", post(tmdb_disconnect))
         .route("/users/guests", post(crate::users::guest_rights_save))
         .route(
             "/users/admin-code",
@@ -273,6 +278,8 @@ pub fn app_router(state: AppState) -> Router {
         .route("/library/movie/{id}", post(add_movie))
         .route("/library/series/{id}", post(add_series))
         .route("/wanted", get(wanted_page).post(wanted_add))
+        .route("/discover", get(discover_page))
+        .route("/tmdb/callback", get(tmdb_callback))
         .route("/wanted/{id}/delete", post(wanted_delete))
         .route("/movies/{id}", get(movie_detail))
         .route("/series/{id}", get(series_detail))
@@ -482,12 +489,32 @@ fn add_response(headers: &HeaderMap, r: anyhow::Result<String>) -> Response {
     Redirect::to(&back).into_response()
 }
 
+/// Who is asking, for the log: "admin (ip)", "'name' (ip)",
+/// "'name' via reverse proxy (ip)" or "guest (ip)".
+async fn actor(st: &AppState, headers: &HeaderMap, ip: std::net::IpAddr) -> String {
+    let who = if st.is_admin(headers).await {
+        "admin".to_string()
+    } else {
+        let v = crate::users::viewer();
+        match (v.name.is_empty(), v.proxy) {
+            (true, _) => "guest".to_string(),
+            (false, true) => format!("'{}' via reverse proxy", v.name),
+            (false, false) => format!("'{}'", v.name),
+        }
+    };
+    format!("{who} ({ip})")
+}
+
 async fn add_movie(
     State(st): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Path(id): Path<i64>,
     headers: HeaderMap,
 ) -> Response {
-    let r = library::add_movie(&st, id, "add").await;
+    let by = actor(&st, &headers, addr.ip()).await;
+    let r = library::BY
+        .scope(by, library::add_movie(&st, id, "add"))
+        .await;
     if r.is_ok() {
         let mut log = library::RunLog::default();
         library::refresh_jellyfin(&st, &mut log).await;
@@ -497,10 +524,14 @@ async fn add_movie(
 
 async fn add_series(
     State(st): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Path(id): Path<i64>,
     headers: HeaderMap,
 ) -> Response {
-    let r = library::add_series(&st, id, "add").await;
+    let by = actor(&st, &headers, addr.ip()).await;
+    let r = library::BY
+        .scope(by, library::add_series(&st, id, "add"))
+        .await;
     if matches!(r, Ok((_, n)) if n > 0) {
         let mut log = library::RunLog::default();
         library::refresh_jellyfin(&st, &mut log).await;
@@ -543,6 +574,8 @@ type WantedDbRow = (
     Option<i64>,
     Option<i64>,
     Option<String>,
+    Option<String>,
+    Option<String>,
 );
 
 #[derive(Clone)]
@@ -555,6 +588,10 @@ pub struct WantedRow {
     /// A VOD run looked for it at least once.
     pub checked: bool,
     pub note: String,
+    /// TMDB poster (small) when picked from TMDB.
+    pub poster: String,
+    /// "comes out 2026-12-18" or "".
+    pub coming: String,
 }
 
 /// (series_id, in_catalog, folder, episodes, last_sync, last_error)
@@ -702,6 +739,9 @@ struct WantedTpl {
     found: Vec<WantedRow>,
     /// A new term looks like one already on the list: ask first.
     confirm: Option<WantedConfirm>,
+    pick: Option<WantedPick>,
+    /// Searching TMDB is on (the input says so).
+    tmdb_search: bool,
 }
 
 pub struct WantedConfirm {
@@ -709,6 +749,19 @@ pub struct WantedConfirm {
     term: String,
     /// (term on the list, "on the wanted list" / "found on 12-12-2026")
     similar: Vec<(String, String)>,
+    /// Carried along when the title was picked from TMDB.
+    tmdb: String,
+    poster: String,
+    release: String,
+    /// Where "Add anyway" / "Cancel" go (the Discover page or /wanted).
+    back: String,
+}
+
+/// "Which one do you mean?" after a TMDB search.
+pub struct WantedPick {
+    kind: String,
+    term: String,
+    hits: Vec<crate::tmdbfeat::Hit>,
 }
 
 /// Wanted list: for guests too (the Library page is admin-only).
@@ -726,8 +779,18 @@ async fn wanted_render(
     message: String,
     confirm: Option<WantedConfirm>,
 ) -> Response {
+    wanted_render_with(st, headers, message, confirm, None).await
+}
+
+async fn wanted_render_with(
+    st: &AppState,
+    headers: &HeaderMap,
+    message: String,
+    confirm: Option<WantedConfirm>,
+    pick: Option<WantedPick>,
+) -> Response {
     let rows: Vec<WantedDbRow> = match sqlx::query_as(
-        "SELECT id, kind, term, created_at, last_check, found_at, found_names FROM wanted ORDER BY id DESC LIMIT 300",
+        "SELECT id, kind, term, created_at, last_check, found_at, found_names, poster, release FROM wanted ORDER BY id DESC LIMIT 300",
     )
     .fetch_all(&st.db)
     .await
@@ -743,7 +806,7 @@ async fn wanted_render(
     };
     let date = crate::localtime::date;
     let (mut movies, mut series, mut found) = (Vec::new(), Vec::new(), Vec::new());
-    for (id, kind, term, created, check, found_at, names) in rows {
+    for (id, kind, term, created, check, found_at, names, poster, release) in rows {
         let row = WantedRow {
             id,
             kind,
@@ -752,6 +815,8 @@ async fn wanted_render(
             checked: check.is_some(),
             last_check: check.map(catalog::ago).unwrap_or_else(|| "not yet".into()),
             note: names.unwrap_or_default(),
+            poster: poster.unwrap_or_default(),
+            coming: crate::tmdbfeat::coming(release.as_deref().unwrap_or("")),
         };
         if let Some(f) = found_at {
             found.push(WantedRow {
@@ -771,6 +836,8 @@ async fn wanted_render(
         wanted_series: series,
         found,
         confirm,
+        pick,
+        tmdb_search: crate::tmdbfeat::wanted_search(),
     })
 }
 
@@ -781,10 +848,24 @@ struct WantedForm {
     /// "Add anyway" after the similar-titles question.
     #[serde(default)]
     confirm: String,
+    /// Picked from the TMDB search.
+    #[serde(default)]
+    tmdb: String,
+    #[serde(default)]
+    poster: String,
+    #[serde(default)]
+    release: String,
+    /// "Add my text as it is" (skip the TMDB search).
+    #[serde(default)]
+    text: String,
+    /// Where to go afterwards (the Discover page), else /wanted.
+    #[serde(default)]
+    back: String,
 }
 
 async fn wanted_add(
     State(st): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Form(f): Form<WantedForm>,
 ) -> Response {
@@ -795,27 +876,80 @@ async fn wanted_add(
         "movie"
     };
     let long_enough = term.chars().filter(|c| c.is_alphanumeric()).count() >= 2;
+    let tmdb: String = f
+        .tmdb
+        .trim()
+        .chars()
+        .filter(char::is_ascii_digit)
+        .take(12)
+        .collect();
+    // TMDB images only; anything else is dropped.
+    let poster = Some(f.poster.trim())
+        .filter(|p| p.starts_with("https://image.tmdb.org/") && p.len() < 200)
+        .unwrap_or("")
+        .to_string();
+    let release: String = f.release.trim().chars().take(10).collect();
+    let back = if f.back.starts_with("/discover") && !f.back.contains("//") {
+        f.back.clone()
+    } else {
+        "/wanted".to_string()
+    };
+    // Search TMDB first: pick the right title.
+    if long_enough
+        && crate::tmdbfeat::wanted_search()
+        && tmdb.is_empty()
+        && f.text != "1"
+        && f.confirm != "1"
+    {
+        match crate::tmdbfeat::search(&st, kind == "movie", &term).await {
+            Ok(hits) if !hits.is_empty() => {
+                return wanted_render_with(
+                    &st,
+                    &headers,
+                    String::new(),
+                    None,
+                    Some(WantedPick {
+                        kind: kind.to_string(),
+                        term,
+                        hits,
+                    }),
+                )
+                .await;
+            }
+            Ok(_) => {}
+            Err(e) => tracing::warn!("TMDB search for the wanted list failed: {e}"),
+        }
+    }
     if long_enough {
-        let rows: Vec<(String, Option<i64>)> =
-            sqlx::query_as("SELECT term, found_at FROM wanted WHERE kind = ? ORDER BY id DESC")
-                .bind(kind)
-                .fetch_all(&st.db)
-                .await
-                .unwrap_or_default();
+        let rows: Vec<(String, Option<i64>, Option<String>)> = sqlx::query_as(
+            "SELECT term, found_at, tmdb_id FROM wanted WHERE kind = ? ORDER BY id DESC",
+        )
+        .bind(kind)
+        .fetch_all(&st.db)
+        .await
+        .unwrap_or_default();
         use crate::library::{Likeness, likeness};
-        // The same title still being searched for: nothing to ask.
-        if let Some((t, _)) = rows
-            .iter()
-            .find(|(t, f)| f.is_none() && likeness(&term, t) == Likeness::Same)
+        // Same TMDB title still being searched for: nothing to ask.
+        if !tmdb.is_empty()
+            && let Some((t, _, _)) = rows
+                .iter()
+                .find(|(_, f, id)| f.is_none() && id.as_deref() == Some(tmdb.as_str()))
         {
-            return redirect_with_msg("/wanted", &format!("'{t}' is already on the wanted list."));
+            return redirect_with_msg(&back, &format!("'{t}' is already on the wanted list."));
+        }
+        // The same title still being searched for: nothing to ask.
+        if let Some((t, _, _)) = rows
+            .iter()
+            .find(|(t, f, _)| f.is_none() && likeness(&term, t) == Likeness::Same)
+        {
+            return redirect_with_msg(&back, &format!("'{t}' is already on the wanted list."));
         }
         if f.confirm != "1" {
             let similar: Vec<(String, String)> = rows
                 .iter()
-                .filter(|(t, _)| likeness(&term, t) != Likeness::Different)
+                .filter(|(t, _, _)| likeness(&term, t) != Likeness::Different)
                 .take(10)
-                .map(|(t, found)| {
+                .map(|(t, found, _)| {
                     let state = match found {
                         Some(at) => format!("found on {}", crate::localtime::date(*at)),
                         None => "on the wanted list".to_string(),
@@ -828,6 +962,10 @@ async fn wanted_add(
                     kind: kind.to_string(),
                     term,
                     similar,
+                    tmdb,
+                    poster,
+                    release,
+                    back: back.clone(),
                 };
                 return wanted_render(&st, &headers, String::new(), Some(confirm)).await;
             }
@@ -837,26 +975,219 @@ async fn wanted_add(
         "Type at least 2 letters or digits.".to_string()
     } else {
         match sqlx::query(
-            "INSERT INTO wanted (kind, term, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+            "INSERT INTO wanted (kind, term, created_at, tmdb_id, poster, release)
+             VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
         )
         .bind(kind)
         .bind(&term)
         .bind(catalog::now_secs())
+        .bind(Some(&tmdb).filter(|t| !t.is_empty()))
+        .bind(Some(&poster).filter(|t| !t.is_empty()))
+        .bind(Some(&release).filter(|t| !t.is_empty()))
         .execute(&st.db)
         .await
         {
             Ok(r) if r.rows_affected() == 0 => format!("'{term}' is already on the wanted list."),
             Ok(_) => {
-                tracing::info!("Wanted added: {term} ({kind})");
+                let by = actor(&st, &headers, addr.ip()).await;
+                tracing::info!("Wanted added: {term} ({kind}) — by {by}");
                 format!("'{term}' added. It is searched on the next VOD run.")
             }
             Err(e) => format!("Saving failed: {e}"),
         }
     };
-    redirect_with_msg("/wanted", &msg)
+    redirect_with_msg(&back, &msg)
 }
 
-async fn wanted_delete(State(st): State<AppState>, Path(id): Path<i64>) -> Response {
+#[derive(Deserialize)]
+struct DiscoverQuery {
+    #[serde(default)]
+    list: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    page: Option<u32>,
+    #[serde(default)]
+    msg: Option<String>,
+}
+
+pub struct DiscoverItem {
+    hit: crate::tmdbfeat::Hit,
+    /// "library" | "provider" | "wanted" | "none"
+    state: &'static str,
+    /// Catalog id for the Add button (state "provider").
+    item_id: i64,
+    coming: String,
+}
+
+#[derive(Template)]
+#[template(path = "discover.html")]
+struct DiscoverTpl {
+    page: Page,
+    message: String,
+    list: String,
+    kind: String,
+    items: Vec<DiscoverItem>,
+    error: String,
+    pageno: u32,
+    pages: u32,
+    /// Path + query of this page, for coming back after "+ Wanted".
+    here: String,
+}
+
+async fn discover_page(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<DiscoverQuery>,
+) -> Response {
+    if !crate::tmdbfeat::discover() {
+        return (StatusCode::NOT_FOUND, "Discover is switched off").into_response();
+    }
+    let is_movie = q.kind != "series";
+    let list = match q.list.as_str() {
+        "popular" | "soon" => q.list.clone(),
+        _ => "trending".to_string(),
+    };
+    let pageno = q.page.unwrap_or(1).clamp(1, 20);
+    let kind = if is_movie { "movie" } else { "series" };
+    let (hits, pages, error) =
+        match crate::tmdbfeat::discover_list(&st, &list, is_movie, pageno).await {
+            Ok((h, p)) => (h, p, String::new()),
+            Err(e) => (Vec::new(), 1, format!("TMDB didn't answer: {e}")),
+        };
+    let mut items = Vec::new();
+    for hit in hits {
+        let (cat_sql, lib_sql) = if is_movie {
+            (
+                "SELECT stream_id FROM movies WHERE tmdb_id = ? ORDER BY stream_id DESC LIMIT 1",
+                "SELECT 1 FROM library_movies lm JOIN movies m USING (stream_id) WHERE m.tmdb_id = ? LIMIT 1",
+            )
+        } else {
+            (
+                "SELECT series_id FROM series WHERE tmdb_id = ? ORDER BY series_id DESC LIMIT 1",
+                "SELECT 1 FROM library_series ls JOIN series x USING (series_id) WHERE x.tmdb_id = ? LIMIT 1",
+            )
+        };
+        let in_lib: Option<i64> = sqlx::query_scalar(lib_sql)
+            .bind(&hit.tmdb_id)
+            .fetch_optional(&st.db)
+            .await
+            .ok()
+            .flatten();
+        let at_provider: Option<i64> = sqlx::query_scalar(cat_sql)
+            .bind(&hit.tmdb_id)
+            .fetch_optional(&st.db)
+            .await
+            .ok()
+            .flatten();
+        let wanted: Option<i64> = sqlx::query_scalar(
+            "SELECT 1 FROM wanted WHERE kind = ? AND tmdb_id = ? AND found_at IS NULL LIMIT 1",
+        )
+        .bind(kind)
+        .bind(&hit.tmdb_id)
+        .fetch_optional(&st.db)
+        .await
+        .ok()
+        .flatten();
+        let (state, item_id) = if in_lib.is_some() {
+            ("library", at_provider.unwrap_or(0))
+        } else if let Some(id) = at_provider {
+            ("provider", id)
+        } else if wanted.is_some() {
+            ("wanted", 0)
+        } else {
+            ("none", 0)
+        };
+        let coming = crate::tmdbfeat::coming(&hit.release);
+        items.push(DiscoverItem {
+            hit,
+            state,
+            item_id,
+            coming,
+        });
+    }
+    let here = format!("/discover?list={list}&kind={kind}&page={pageno}");
+    render(DiscoverTpl {
+        page: Page::nav("Discover", st.is_admin(&headers).await),
+        message: q.msg.unwrap_or_default(),
+        list,
+        kind: kind.to_string(),
+        items,
+        error,
+        pageno,
+        pages,
+        here,
+    })
+}
+
+/// Admin → Settings → TMDB → "Connect TMDB account": off to TMDB to approve.
+async fn tmdb_connect(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .filter(|h| !h.is_empty() && !h.contains('/'))
+        .unwrap_or("localhost");
+    let scheme = if crate::access::is_https(&headers) {
+        "https"
+    } else {
+        "http"
+    };
+    let back = format!("{scheme}://{host}/tmdb/callback");
+    match crate::tmdbfeat::connect_url(&st, &back).await {
+        Ok(url) => Redirect::to(&url).into_response(),
+        Err(e) => redirect_with_msg("/admin/settings/5", &format!("Connecting failed: {e}")),
+    }
+}
+
+async fn tmdb_disconnect(State(st): State<AppState>) -> Response {
+    crate::tmdbfeat::disconnect(&st).await;
+    Redirect::to("/admin/settings/5").into_response()
+}
+
+#[derive(Deserialize)]
+struct TmdbCallback {
+    #[serde(default)]
+    request_token: String,
+    #[serde(default)]
+    approved: String,
+    #[serde(default)]
+    denied: String,
+}
+
+/// TMDB sends the browser back here after approving (or denying).
+async fn tmdb_callback(State(st): State<AppState>, Query(q): Query<TmdbCallback>) -> Response {
+    let text = if q.denied == "true" || q.approved != "true" || q.request_token.is_empty() {
+        "Not connected: the request was not approved on TMDB.".to_string()
+    } else {
+        match crate::tmdbfeat::finish_connect(&st, &q.request_token).await {
+            Ok(name) => format!("Connected to TMDB as {name}."),
+            Err(e) => format!("Not connected: {e}"),
+        }
+    };
+    // A plain page with a link: the admin cookie isn't sent on this cross-site
+    // return, but it is when the user clicks on.
+    let body = format!(
+        "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\"><title>TMDB</title>\
+         <body style=\"font-family:system-ui;background:#16181d;color:#ddd;padding:2rem\"><p>{}</p>\
+         <p><a style=\"color:#7cc4ff\" href=\"/admin/settings/5\">Back to Settings → TMDB</a></p>",
+        html_escape(&text)
+    );
+    axum::response::Html(body).into_response()
+}
+
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+async fn wanted_delete(
+    State(st): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Response {
     let term: Option<String> = sqlx::query_scalar("SELECT term FROM wanted WHERE id = ?")
         .bind(id)
         .fetch_optional(&st.db)
@@ -868,7 +1199,8 @@ async fn wanted_delete(State(st): State<AppState>, Path(id): Path<i64>) -> Respo
         .execute(&st.db)
         .await;
     if let Some(t) = term {
-        tracing::info!("Wanted removed: {t}");
+        let by = actor(&st, &headers, addr.ip()).await;
+        tracing::info!("Wanted removed: {t} — by {by}");
     }
     redirect_with_msg("/wanted", "Removed from the wanted list.")
 }

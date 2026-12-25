@@ -1,5 +1,25 @@
 # Changelog
 
+## 3.6.0
+
+### ✨ New features
+
+- Wanted list can search TMDB: pick the right title (poster, year) and it is found by its TMDB id, whatever the provider calls it; titles not out yet show their release date (Admin → Settings → TMDB, off by default)
+- Discover page: trending, popular and coming-soon titles from TMDB, showing what your provider has, what is in your library and what is on your wanted list; add or put on the wanted list in one click (Admin → Settings → TMDB, off by default; only in the menu when on)
+- Import your TMDB watchlist into the wanted list: connect your TMDB account once, each VOD run adds new titles (Admin → Settings → TMDB, off by default)
+
+## 3.5.3
+
+### 🐛 Fixes
+
+- Movies the provider re-adds under a new id keep playing: M3Usort finds the same film again (TMDB id, or title and year) and fixes the .strm; movies without a replacement are reported once in the log
+
+## 3.5.2
+
+### 🧹 Other changes
+
+- The log says who added a movie or show and who added or removed a wanted title: guests by IP, logged-in users by name and IP
+
 ## 3.5.1
 
 ### 🐛 Fixes

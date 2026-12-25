@@ -3,7 +3,8 @@
 IPTV playlist manager and `.strm` builder for Jellyfin, on Rust + SQLite.
 
 - **Movies and series** from your provider as `.strm` files; new episodes arrive by themselves.
-- **Wanted list**: titles your provider doesn't have yet are added as soon as they show up.
+- **Wanted list**: titles your provider doesn't have yet are added as soon as they show up; optionally picked from TMDB or imported from your TMDB watchlist.
+- **Discover** (optional): trending and coming-soon titles from TMDB, checked against your provider.
 - **Playlist**: your provider's live channels filtered and sorted into your own M3U, and **Live TV** in the browser.
 - **Jellyfin**: who watched what, collections, subtitles ready before the first play.
 - **Notifications** to Telegram or Home Assistant, daily backups, logs.
@@ -32,6 +33,7 @@ All settings for the container are in [.env.example](.env.example), one line eac
 | [Commands](docs/COMMANDS.md) | `reset-admin`, `reset-ip`, `reset-mfa`, `restore`, … |
 | [Key management](docs/KEY-MANAGEMENT.md) | `M3USORT_KEY`, rotating it, restoring with another key |
 | [Notifications](docs/NOTIFICATIONS.md) | Telegram, Home Assistant |
+| [TMDB features](docs/TMDB.md) | Wanted list search, Discover page, watchlist import |
 | [Gluetun card](docs/GLUETUN.md) | VPN status on the dashboard |
 | [Updates and images](docs/UPDATES.md) | `latest`, `beta`, `alpha`, the update check |
 | [Changelog](CHANGELOG.md) | What changed per version |
