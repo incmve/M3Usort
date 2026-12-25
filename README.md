@@ -3,7 +3,8 @@
 IPTV playlist manager and `.strm` builder for Jellyfin, on Rust + SQLite.
 
 - **Movies and series** from your provider as `.strm` files; new episodes arrive by themselves.
-- **Wanted list**: titles your provider doesn't have yet are added as soon as they show up.
+- **Wanted list**: titles your provider doesn't have yet are added as soon as they show up; optionally picked from TMDB or imported from your TMDB watchlist.
+- **Discover** (optional): trending and coming-soon titles from TMDB, checked against your provider.
 - **Playlist**: your provider's live channels filtered and sorted into your own M3U, and **Live TV** in the browser.
 - **Jellyfin**: who watched what, collections, subtitles ready before the first play.
 - **Notifications** to Telegram or Home Assistant, daily backups, logs.
