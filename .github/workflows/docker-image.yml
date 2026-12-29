@@ -126,8 +126,17 @@ jobs:
           else
             FLAGS="--latest"
           fi
-          # Release text: this version's section of CHANGELOG.md, else GitHub's own list.
-          awk -v v="$V" '$0 == "## " v {on=1; next} /^## /{on=0} on' CHANGELOG.md > notes.md
+          # Release text: CHANGELOG.md from this version down to the previous
+          # release (versions in between that never came out are included, each
+          # under its own heading), else GitHub's own list.
+          PREV=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)
+          PREV="${PREV#v}"
+          awk -v v="$V" -v prev="$PREV" '
+            $0 == "## " v {on=1; next}
+            on && prev != "" && $0 == "## " prev {exit}
+            on && /^## / && !(prev != "") {exit}
+            on {print}
+          ' CHANGELOG.md > notes.md
           if grep -q '[^[:space:]]' notes.md; then
             NOTES=(--notes-file notes.md)
           else
