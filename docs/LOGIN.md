@@ -29,6 +29,9 @@ Set with `M3USORT_GUEST_NETWORKS` in `.env`: comma-separated, a network (CIDR) o
 
 Through a Tailscale subnet router you arrive with the router's LAN address, so that counts as LAN. **Admin → Access** shows the result and the address M3Usort sees for you.
 
+> [!WARNING]
+> With `none`, nobody is on "your own network", and some things only work there: the setup wizard, and setting up the admin code (**Admin → Users**). With M3Usort accounts the admin then can't log in at all. Set up the admin code first, and only then switch to `none`. With [reverse-proxy login](#your-reverse-proxy-eg-zoraxy) the admin needs no code, so this doesn't apply. Locked out? Remove `none` from `.env` and recreate the container.
+
 ## Behind a reverse proxy
 
 Set `M3USORT_TRUSTED_PROXIES` to the proxy's IP, for example `192.168.1.3`. Without it, everything through the proxy counts as outside and M3Usort only sees the proxy's address (so one lockout would lock out everyone). Only list the proxy itself: anyone else could fake the headers.
