@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.6.2
+
+### 🐛 Fixes
+
+- Wanted titles picked from TMDB are also found while the provider's new entry has no TMDB id yet, and when the provider's year differs from TMDB's or is missing
+
 ## 3.6.1
 
 ### 🧹 Other changes

@@ -1253,13 +1253,17 @@ pub fn prepare(catalog: &[(i64, String)]) -> Vec<Prepared> {
 /// with "(year)" only matches that year in fuzzy mode.
 pub fn match_term(term: &str, catalog: &[Prepared], fuzzy: bool) -> Vec<(i64, String)> {
     if !fuzzy {
-        let t = canon_words(term, true).join(" ");
+        // "Title (2002)": the title as text; the year only rules out a title
+        // with another year (many provider names have no year at all).
+        let (tbare, tyear) = strip_year(term);
+        let t = canon_words(&tbare, true).join(" ");
         if t.is_empty() {
             return Vec::new();
         }
         return catalog
             .iter()
             .filter(|p| p.text.contains(&t))
+            .filter(|p| tyear.is_none() || p.year.is_none() || p.year == tyear)
             .map(|p| (p.id, p.name.clone()))
             .collect();
     }
@@ -1275,7 +1279,9 @@ pub fn match_term(term: &str, catalog: &[Prepared], fuzzy: bool) -> Vec<(i64, St
         if p.year.is_some_and(|y| y > this_year) {
             continue;
         }
-        if tyear.is_some() && p.year != tyear {
+        // A year in the term rules out titles with another year, not titles
+        // without one.
+        if tyear.is_some() && p.year.is_some() && p.year != tyear {
             continue;
         }
         if !want.is_subset(&p.words) {
@@ -1331,6 +1337,30 @@ async fn process_wanted(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize
         };
         let matches = match by_tmdb {
             Some(m) => vec![m],
+            // Picked from TMDB, but no catalog entry has that id yet (new entries
+            // get theirs from the TMDB lookup a little later): the title without
+            // its year (TMDB's year and the provider's often differ by one), and
+            // never an entry that has another TMDB id (that is another title).
+            None if tmdb.as_deref().is_some_and(|t| !t.is_empty()) => {
+                let (bare, _) = strip_year(&term);
+                let mut keep = Vec::new();
+                for (cid, name) in
+                    match_term(&bare, if is_movie { &movies } else { &series }, fuzzy)
+                {
+                    let other: Option<String> = sqlx::query_scalar(if is_movie {
+                        "SELECT tmdb_id FROM movies WHERE stream_id = ? AND tmdb_id IS NOT NULL AND tmdb_id != ''"
+                    } else {
+                        "SELECT tmdb_id FROM series WHERE series_id = ? AND tmdb_id IS NOT NULL AND tmdb_id != ''"
+                    })
+                    .bind(cid)
+                    .fetch_optional(&st.db)
+                    .await?;
+                    if other.is_none() {
+                        keep.push((cid, name));
+                    }
+                }
+                keep
+            }
             None => match_term(&term, if is_movie { &movies } else { &series }, fuzzy),
         };
         let mut note = None;
@@ -1690,6 +1720,20 @@ mod tests {
             match_term("Dune (1984)", &cat, true),
             vec![(5, "Dune (1984)".to_string())]
         );
+        // A year in the term still finds a provider name without a year, in
+        // both modes; another year is still no match.
+        let nl = prepare(&[(7, "NL | Keuringsdienst van Waarde".to_string())]);
+        for fuzzy in [false, true] {
+            assert_eq!(
+                match_term("Keuringsdienst van Waarde (2002)", &nl, fuzzy).len(),
+                1,
+                "fuzzy={fuzzy}"
+            );
+            assert!(
+                match_term("Dune (1999)", &cat, fuzzy).is_empty(),
+                "fuzzy={fuzzy}"
+            );
+        }
         assert!(
             match_term("the", &cat, true).is_empty() && match_term("!!", &cat, false).is_empty()
         );
