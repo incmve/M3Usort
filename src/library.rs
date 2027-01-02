@@ -1388,6 +1388,32 @@ async fn process_wanted(st: &AppState, log: &mut RunLog) -> anyhow::Result<usize
 // ------------------------------------------------------------------ the VOD job
 
 /// One VOD run: adopt folders → wanted terms → new episodes → Jellyfin refresh.
+/// Only the wanted list, right after a catalog refresh started by hand: new
+/// titles at the provider shouldn't wait for the next VOD run. Skipped while a
+/// VOD job runs (that one checks the wanted list itself).
+pub async fn check_wanted_now(st: &AppState) {
+    if st.vod_running.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let mut log = RunLog::default();
+    let result = async {
+        let written = process_wanted(st, &mut log).await?;
+        if written > 0 {
+            refresh_jellyfin(st, &mut log).await;
+        }
+        anyhow::Ok(written)
+    }
+    .await;
+    st.vod_running.store(false, Ordering::SeqCst);
+    match result {
+        Ok(n) => tracing::info!(
+            "Wanted check after the catalog refresh: {n} file(s) written; {}",
+            log.summary()
+        ),
+        Err(e) => tracing::error!("Wanted check after the catalog refresh failed: {e:#}"),
+    }
+}
+
 pub async fn run_vod_job(st: &AppState, manual: bool) -> anyhow::Result<String> {
     let who = if manual { " (started by hand)" } else { "" };
     if st.vod_running.swap(true, Ordering::SeqCst) {

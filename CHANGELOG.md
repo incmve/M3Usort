@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.6.1
+
+### 🧹 Other changes
+
+- "Refresh catalog now" also checks the wanted list right after, so new titles at the provider don't wait for the next VOD run
+
 ## 3.6.0
 
 ### ✨ New features

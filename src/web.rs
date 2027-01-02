@@ -450,7 +450,10 @@ async fn catalog_refresh(State(st): State<AppState>) -> Response {
     if !st.catalog_running.load(Ordering::SeqCst) {
         let st2 = st.clone();
         tokio::spawn(async move {
-            let _ = catalog::refresh(&st2).await;
+            // Started by hand: check the wanted list straight after.
+            if catalog::refresh(&st2).await.is_ok() {
+                library::check_wanted_now(&st2).await;
+            }
         });
         // Give the task a moment to set the running flag before the redirect renders.
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
